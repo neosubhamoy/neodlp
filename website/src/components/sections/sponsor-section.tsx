@@ -1,4 +1,4 @@
-import { SignPathLogo, ProxySellerLogo } from "@/components/icons";
+import { SignPathLogo, ProxySellerLogo, BytefulLogo } from "@/components/icons";
 
 export default function SponsorSection() {
 	return (
@@ -14,13 +14,19 @@ export default function SponsorSection() {
 					href="https://signpath.io/?utm_source=neodlp.neosubhamoy.com"
 					target="_blank"
 				>
-					<SignPathLogo className="w-60 lg:ml-16" />
+					<SignPathLogo className="w-60" />
 				</a>
 				<a
 					href="https://proxy-seller.com/?partner=X1YG6981E2F84L"
 					target="_blank"
 				>
 					<ProxySellerLogo className="w-100" />
+				</a>
+				<a
+					href="https://byteful.com/?utm_source=neodlp.neosubhamoy.com&utm_medium=github-sponsor&utm_campaign=neodlp_github_sponsorship"
+					target="_blank"
+				>
+					<BytefulLogo className="w-50 h-25" />
 				</a>
 			</div>
 		</section>

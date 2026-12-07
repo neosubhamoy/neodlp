@@ -199,19 +199,45 @@ Also, want to contribute to this project? Read the [contributing guidelines](htt
 
 <table width="100%">
   <tr>
-    <td width="50%">
-      <a href="https://signpath.io/?utm_source=neodlp.neosubhamoy.com">
+    <th>Sponsor (hyperlinked logo)</th>
+    <th>Description</th>
+  </tr>
+  <tr>
+    <td>
+      <a href="https://signpath.io/?utm_source=neodlp.neosubhamoy.com" target="_blank">
         <img src="./.github/images/sponsors/signpath.svg" alt="SignPath" width="230">
       </a>
-      <br>
-      SignPath gives security and engineering leaders cryptographic proof that every release you’re accountable for is authentic, unmodified, and approved at every step by the right people. When an auditor asks, a customer demands evidence, or an incident happens, you can show exactly what shipped, how it was approved, and where it came from. 
     </td>
-    <td width="50%">
-      <a href="https://proxy-seller.com/?partner=X1YG6981E2F84L">
-        <img src="./.github/images/sponsors/proxyseller.svg" alt="Proxy-Seller" width="300">
+    <td>
+      SignPath gives security and engineering leaders cryptographic proof that every release you’re accountable for is authentic, unmodified, and approved at every step by the right people. When an auditor asks, a customer demands evidence, or an incident happens, you can show exactly what shipped, how it was approved, and where it came from.
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <a href="https://proxy-seller.com/?partner=X1YG6981E2F84L" target="_blank">
+        <picture width="300">
+          <source media="(prefers-color-scheme: dark)" srcset="./.github/images/sponsors/proxyseller-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="./.github/images/sponsors/proxyseller-light.svg">
+          <img alt="Proxy-Seller" src="./.github/images/sponsors/proxyseller-light.svg">
+        </picture>
       </a>
-      <br>
+    </td>
+    <td>
       Proxy-Seller gives you reliable proxy infrastructure for any workflow: private residential, mobile (4G/5G/LTE), ISP, and datacenter IPv4/IPv6 proxies, all with HTTP(S) and SOCKS5 support. Tap into 47M+ residential IPs across 220+ locations, target exactly the country, city, or ISP you need, and count on 99.7% uptime backed by 24/7 support. Get 15% off with promo code: "NEODLP"
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=neodlp_github_sponsorship" target="_blank">
+        <picture width="300">
+          <source media="(prefers-color-scheme: dark)" srcset="./.github/images/sponsors/byteful-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="./.github/images/sponsors/byteful-light.svg">
+          <img alt="Byteful" src="./.github/images/sponsors/byteful-light.svg">
+        </picture>
+      </a>
+    </td>
+    <td>
+      Byteful supplies ethical residential, mobile, ISP, and datacenter proxies, plus scraping and AI automation tools. Use code NEODLP10: 10% off residential proxies
     </td>
   </tr>
 </table>
