@@ -2,6 +2,8 @@
 mod config;
 mod downloader;
 mod lifetime;
+#[cfg(target_os = "linux")]
+pub mod linux_graphics;
 mod migrations;
 mod sidecar;
 mod tools;
