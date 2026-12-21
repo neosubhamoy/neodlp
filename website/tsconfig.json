@@ -1,9 +1,9 @@
 {
 	"extends": "astro/tsconfigs/strict",
-	"include": [".astro/types.d.ts", "**/*", "./worker-configuration.d.ts"],
+	"include": [".astro/types.d.ts", "**/*", "./.cloudflare/types/index.d.ts"],
 	"exclude": ["dist"],
 	"compilerOptions": {
-		"types": ["./worker-configuration.d.ts", "node"],
+		"types": ["node"],
 		"jsx": "react-jsx",
 		"jsxImportSource": "react",
 		"paths": {

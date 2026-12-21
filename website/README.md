@@ -30,7 +30,6 @@ Want to run/build NeoDLP Website from the source code? Follow these simple steps
 npm run dev              # for development
 npm run build            # for production build
 
-npm run cf-typegen       # re-generate wrangler types after modification
 npm run format           # format the code
 ```
 
