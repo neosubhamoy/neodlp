@@ -37,9 +37,9 @@ function getArchesForBin(bin) {
 }
 
 const versions = {
-	"yt-dlp": "2026.10.29.232701",
+	"yt-dlp": "2026.12.18.232715",
 	"ffmpeg-ffprobe": "latest",
-	deno: "2.9.8",
+	deno: "2.9.9",
 	aria2c: "1.37.0",
 	"neodlp-pot": "0.8.1",
 };
