@@ -240,6 +240,20 @@ Also, want to contribute to this project? Read the [contributing guidelines](htt
       Byteful supplies ethical residential, mobile, ISP, and datacenter proxies, plus scraping and AI automation tools. Use code NEODLP10: 10% off residential proxies
     </td>
   </tr>
+  <tr>
+    <td>
+      <a href="https://clearhop.io/?utm_source=neodlp&utm_medium=sponsorship&utm_campaign=neodlp_2026_12&utm_content=github_readme" target="_blank">
+        <picture width="300">
+          <source media="(prefers-color-scheme: dark)" srcset="./.github/images/sponsors/clearhop-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="./.github/images/sponsors/clearhop-light.svg">
+          <img alt="Clearhop" src="./.github/images/sponsors/clearhop-light.svg">
+        </picture>
+      </a>
+    </td>
+    <td>
+      Monetize your app without ads. ClearHop's SDK for Android, Windows and TV apps pays you monthly for each active user who opts in to share bandwidth
+    </td>
+  </tr>
 </table>
 
 Want to get featured here? Sponsor us on GitHub or contact us at [support@neodlp.neosubhamoy.com](mailto:support@neodlp.neosubhamoy.com) for more details.

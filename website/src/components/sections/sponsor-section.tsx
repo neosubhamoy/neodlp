@@ -1,4 +1,9 @@
-import { SignPathLogo, ProxySellerLogo, BytefulLogo } from "@/components/icons";
+import {
+	SignPathLogo,
+	ProxySellerLogo,
+	BytefulLogo,
+	ClearHopLogo,
+} from "@/components/icons";
 
 export default function SponsorSection() {
 	return (
@@ -27,6 +32,14 @@ export default function SponsorSection() {
 					target="_blank"
 				>
 					<BytefulLogo className="w-50 h-25" />
+				</a>
+			</div>
+			<div className="flex flex-col lg:flex-row items-center justify-center gap-4 lg:gap-6">
+				<a
+					href="https://clearhop.io/?utm_source=neodlp&utm_medium=sponsorship&utm_campaign=neodlp_2026_12&utm_content=homepage"
+					target="_blank"
+				>
+					<ClearHopLogo className="w-68 h-25 lg: ml-6" />
 				</a>
 			</div>
 		</section>
