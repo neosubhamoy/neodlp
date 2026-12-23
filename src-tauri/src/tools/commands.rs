@@ -4,15 +4,15 @@
 //! * `pot://state` – `{running, starting, pid}` whenever the PO-token server changes state
 //! * `app://log`   – shared log channel (see `downloader::commands`)
 
-use super::pot::{PotServer, PotStatus};
-use super::register::{copy_files, linux_files, linux_resource_dir, macos_files};
-use super::ytdlp::{Platform, UpdateOutcome, UpdaterConfig, YtDlp};
-use super::ToolEvents;
+use neodlp_core::tools::pot::{PotServer, PotStatus};
+use neodlp_core::tools::register::{copy_files, linux_files, linux_resource_dir, macos_files};
+use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome, UpdaterConfig, YtDlp};
+use neodlp_core::tools::ToolEvents;
 use crate::downloader::commands::{LogEvent, LOG_EVENT};
-use crate::downloader::manager::LogLevel;
-use crate::downloader::repo::Repo;
-use crate::downloader::runner::SidecarRunner;
-use crate::sidecar::{is_flatpak, Launcher};
+use neodlp_core::downloader::manager::LogLevel;
+use neodlp_core::downloader::repo::Repo;
+use neodlp_core::downloader::runner::SidecarRunner;
+use neodlp_core::sidecar::{is_flatpak, Launcher};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const POT_STATE_EVENT: &str = "pot://state";

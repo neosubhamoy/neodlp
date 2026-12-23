@@ -3,7 +3,7 @@
 //!
 //!     cargo test --lib e2e -- --ignored --nocapture
 //!
-//! Set `NEODLP_YTDLP` to use a different yt-dlp than `binaries/yt-dlp-x86_64-pc-windows-msvc.exe`.
+//! Set `NEODLP_YTDLP` to use a different yt-dlp than the one `npm run download` fetched.
 
 use super::manager::{
     Events, LogLevel, Manager, Paths, ProgressEvent, Runner, Spawned, StartParams,
@@ -88,22 +88,19 @@ async fn serve_video() -> u16 {
     port
 }
 
-fn bundled_ytdlp() -> Option<PathBuf> {
-    let path = std::env::var_os("NEODLP_YTDLP").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("binaries")
-            .join("yt-dlp-x86_64-pc-windows-msvc.exe")
-    });
-    path.exists().then_some(path)
+/// Panics when missing: a skipped check must not look like a passed one.
+fn ytdlp_binary() -> PathBuf {
+    let path = std::env::var_os("NEODLP_YTDLP")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::sidecar::testing::bundled("yt-dlp"));
+    assert!(path.exists(), "{} not found; run `npm run download`", path.display());
+    path
 }
 
 #[tokio::test]
 #[ignore = "needs the bundled yt-dlp binary; run with --ignored"]
 async fn downloads_a_non_ascii_file_with_the_real_ytdlp() {
-    let Some(ytdlp) = bundled_ytdlp() else {
-        println!("yt-dlp binary not found; set NEODLP_YTDLP");
-        return;
-    };
+    let ytdlp = ytdlp_binary();
     let work = std::env::temp_dir().join(format!("neodlp-e2e-{}", std::process::id()));
     let (temp_dir, download_dir) = (work.join("tmp"), work.join("out"));
     let _ = std::fs::remove_dir_all(&work);

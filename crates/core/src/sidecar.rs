@@ -87,6 +87,24 @@ impl Launcher {
     }
 }
 
+/// Helpers shared with the end-to-end tests.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// The binary `npm run download` fetched for this platform.
+    pub fn bundled(name: &str) -> PathBuf {
+        let triple = match std::env::consts::OS {
+            "windows" => "pc-windows-msvc.exe",
+            "macos" => "apple-darwin",
+            _ => "unknown-linux-gnu",
+        };
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/binaries")
+            .join(format!("{name}-{}-{triple}", std::env::consts::ARCH))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

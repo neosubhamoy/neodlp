@@ -7,12 +7,12 @@
 //! * `app://log`           – `{level, source, message}` with level `info|warning|error|progress`;
 //!   shared by the downloader and the helper tools
 
-use super::manager::{
+use neodlp_core::downloader::manager::{
     Events, LogLevel, Manager, MetadataParams, Paths, ProgressEvent, StartParams,
 };
-use super::repo::{DownloadState, Repo};
-use super::runner::SidecarRunner;
-use crate::sidecar::Launcher;
+use neodlp_core::downloader::repo::{DownloadState, Repo};
+use neodlp_core::downloader::runner::SidecarRunner;
+use neodlp_core::sidecar::Launcher;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;

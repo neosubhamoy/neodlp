@@ -16,6 +16,7 @@ name = "neodlp_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
+neodlp-core = { path = "../crates/core" }
 tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -53,9 +54,3 @@ tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
 tempfile = "3"
-
-[workspace]
-members = [
-  ".",
-  "msghost"
-]

@@ -30,7 +30,7 @@ function rustEventNames(file: string): Record<string, string> {
 describe("backend event names", () => {
 	const downloads = rustEventNames("src-tauri/src/downloader/commands.rs");
 	const tools = rustEventNames("src-tauri/src/tools/commands.rs");
-	const websocket = rustEventNames("src-tauri/src/websocket.rs");
+	const websocket = rustEventNames("crates/core/src/websocket.rs");
 
 	it("are found in the Rust source", () => {
 		expect(Object.keys(downloads).sort()).toEqual([

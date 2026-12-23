@@ -24,11 +24,11 @@
 		"tauri:dev:windows-arm64": "npm run tauri dev -- --config ./src-tauri/tauri.windows-aarch64.conf.json",
 		"tauri:build:windows-arm64": "npm run tauri build -- --config ./src-tauri/tauri.windows-aarch64.conf.json",
 		"download": "node ./scripts/download-bins.js",
-		"test": "vitest run && cargo test --manifest-path src-tauri/Cargo.toml",
-		"test:e2e": "vitest run && cargo test --manifest-path src-tauri/Cargo.toml --lib e2e -- --ignored --nocapture",
+		"test": "vitest run && cargo test --workspace",
+		"test:e2e": "vitest run && cargo test -p neodlp-core --lib e2e -- --ignored --nocapture",
 		"test:front": "vitest run",
 		"test:front:watch": "vitest",
-		"test:back": "cargo test --manifest-path src-tauri/Cargo.toml",
+		"test:back": "cargo test --workspace",
 		"format": "biome format --write ."
 	},
 	"dependencies": {

@@ -1,15 +1,10 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-mod config;
 mod downloader;
-mod lifetime;
 #[cfg(target_os = "linux")]
 pub mod linux_graphics;
-mod migrations;
-mod sidecar;
 mod tools;
-mod websocket;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use config::{get_config_path, load_config, save_config, Config};
+use neodlp_core::config::{get_config_path, load_config, save_config, Config};
 use futures_util::{SinkExt, StreamExt};
 use reqwest;
 use serde_json::Value;
@@ -34,7 +29,7 @@ use tokio::{
     sync::{oneshot, Mutex},
 };
 use tokio_tungstenite::accept_async;
-use websocket::{WsHost, WsServer, WsStatus, WEBSOCKET_STATE_EVENT};
+use neodlp_core::websocket::{WsHost, WsServer, WsStatus, WEBSOCKET_STATE_EVENT};
 use log::{info, error};
 
 struct ImageCache(StdMutex<HashMap<String, String>>);
@@ -159,7 +154,7 @@ fn get_config_file_path() -> Result<String, String> {
 
 #[tauri::command]
 fn is_flatpak() -> bool {
-    sidecar::is_flatpak()
+    neodlp_core::sidecar::is_flatpak()
 }
 
 #[tauri::command]
@@ -223,7 +218,7 @@ async fn receive_frontend_response(
 #[tauri::command]
 async fn kill_all_process(pid: i32) -> Result<(), String> {
     let pid = u32::try_from(pid).map_err(|_| format!("Invalid process id: {pid}"))?;
-    downloader::process::kill_process_tree(pid)
+    neodlp_core::downloader::process::kill_process_tree(pid)
 }
 
 #[tauri::command]
@@ -334,7 +329,15 @@ async fn open_link_with_app(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub async fn run() {
     let _ = fix_path_env::fix();
-    let migrations = migrations::get_migrations();
+    let migrations = neodlp_core::migrations::get_migrations()
+        .into_iter()
+        .map(|m| tauri_plugin_sql::Migration {
+            version: m.version,
+            description: m.description,
+            sql: m.sql,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        })
+        .collect();
     let config = load_config();
     let (port, server_enabled) = (config.port, config.enabled);
     let websocket_state = Arc::new(Mutex::new(WebSocketState {
@@ -387,7 +390,7 @@ pub async fn run() {
             let pool = SqlitePoolOptions::new()
                 .max_connections(4)
                 .connect_lazy_with(db_options);
-            let launcher = sidecar::Launcher::for_current_app(
+            let launcher = neodlp_core::sidecar::Launcher::for_current_app(
                 app.path().data_dir().unwrap_or_default(),
             )
             .map_err(|e| format!("Failed to locate the app's executable: {}", e))?;
@@ -399,7 +402,7 @@ pub async fn run() {
             app.manage(download_manager.clone());
             let tools = tools::commands::new_tools(app.handle().clone(), launcher);
             app.manage(tools.clone());
-            let settings = downloader::repo::Repo::new(pool);
+            let settings = neodlp_core::downloader::repo::Repo::new(pool);
             app.manage(settings.clone());
             tauri::async_runtime::spawn(async move {
                 download_manager.recover().await;
@@ -477,7 +480,7 @@ pub async fn run() {
             // The extension server runs unless it was stopped; never under Flatpak.
             let server: ExtensionServer = Arc::new(WsServer::new(
                 TauriWsHost { app: app.handle().clone() },
-                !sidecar::is_flatpak(),
+                !neodlp_core::sidecar::is_flatpak(),
                 port,
                 server_enabled,
             ));

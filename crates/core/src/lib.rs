@@ -1,0 +1,10 @@
+//! NeoDLP's backend. It knows nothing about the UI: callers use its types directly and it reports
+//! back through the event traits, so any front end can drive it.
+
+pub mod config;
+pub mod downloader;
+pub mod lifetime;
+pub mod migrations;
+pub mod sidecar;
+pub mod tools;
+pub mod websocket;

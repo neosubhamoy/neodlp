@@ -1,0 +1,4 @@
+# The Tauri configs, Flatpak manifest and release workflow expect build output here. Remove this
+# together with src-tauri.
+[build]
+target-dir = "src-tauri/target"

@@ -2609,6 +2609,7 @@ dependencies = [
  "fix-path-env",
  "futures-util",
  "log",
+ "neodlp-core",
  "regex",
  "reqwest",
  "serde",
@@ -2631,6 +2632,24 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "ulid",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "neodlp-core"
+version = "0.4.5"
+dependencies = [
+ "directories",
+ "futures-util",
+ "log",
+ "regex",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "sqlx",
+ "tempfile",
+ "tokio",
  "ulid",
  "windows-sys 0.101.0",
 ]

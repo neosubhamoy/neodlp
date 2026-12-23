@@ -1,5 +1,5 @@
 //! End-to-end checks of the helper tools against the real bundled binaries. Opt-in, because they
-//! need the sidecars that `tauri dev` copies next to the app executable:
+//! need the binaries `npm run download` fetches:
 //!
 //!     cargo test --lib tools::e2e -- --ignored --nocapture
 
@@ -8,9 +8,9 @@ use super::ytdlp::{Platform, UpdaterConfig, YtDlp};
 use super::ToolEvents;
 use crate::downloader::manager::LogLevel;
 use crate::downloader::runner::SidecarRunner;
+use crate::sidecar::testing::bundled;
 use crate::sidecar::{sidecar_path, Launcher};
 use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,10 +26,15 @@ impl ToolEvents for Recorder {
     }
 }
 
-/// The directory `tauri dev` copies sidecars into: next to the app, one level above the test binary.
-fn sidecar_dir() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.parent().unwrap().parent().unwrap().to_path_buf()
+/// A directory laid out like an installed app: sidecars without the platform suffix.
+fn sidecar_dir() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["neodlp-pot", "yt-dlp"] {
+        let source = bundled(name);
+        std::fs::copy(&source, sidecar_path(dir.path(), name))
+            .unwrap_or_else(|e| panic!("{}: {e}; run `npm run download`", source.display()));
+    }
+    dir
 }
 
 struct StopOnDrop(PotServer<SidecarRunner, Recorder>);
@@ -64,13 +69,10 @@ async fn eventually(what: &str, secs: u64, mut check: impl FnMut() -> bool) {
 }
 
 #[tokio::test]
-#[ignore = "needs the bundled sidecars next to the app executable"]
+#[ignore = "needs the binaries from `npm run download`"]
 async fn runs_the_real_pot_server_and_reads_the_real_ytdlp_version() {
-    let exe_dir = sidecar_dir();
-    if !sidecar_path(&exe_dir, "neodlp-pot").exists() || !sidecar_path(&exe_dir, "yt-dlp").exists() {
-        println!("sidecars not found in {exe_dir:?}; run the app once with `tauri dev`");
-        return;
-    }
+    let sidecars = sidecar_dir();
+    let exe_dir = sidecars.path().to_path_buf();
     let launcher = Launcher::new(exe_dir.clone(), std::env::temp_dir(), false);
     let runner = SidecarRunner::new(launcher);
     let events = Recorder::default();
