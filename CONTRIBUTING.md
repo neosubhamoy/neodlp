@@ -121,7 +121,7 @@ npm run test:back
 npm run test
 ```
 
-- Tests live next to the code they cover: `*.test.ts` files in `src/`, and `#[cfg(test)] mod tests` blocks in `src-tauri/src/`.
+- Tests live next to the code they cover: `*.test.ts` files in `src/`, and `#[cfg(test)] mod tests` blocks in `crates/*/src/` and `src-tauri/src/`.
 - The Rust tests compile the whole app, so the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) must be installed and the first run takes a few minutes.
 - Prefer writing the test first, then the code that makes it pass. Bug fixes should come with a test that fails without the fix.
 - A few end-to-end tests run the real yt-dlp / PO-token server binaries. They are skipped by default; run them after changing how yt-dlp is called or how its output is handled (needs `npm run download` first, and the app built or run once so the binaries sit next to the executable):
