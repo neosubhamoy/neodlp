@@ -46,7 +46,7 @@ modules:
         commit: e66da1a155737abd74975a8568916cd92e688fe6
       # Node.js package sources -> flatpak-node-generator npm -o flatpak/node-sources.json package-lock.json
       - node-sources.json
-      # Rust package sources -> python3 flatpak-cargo-generator.py src-tauri/Cargo.lock -o flatpak/cargo-sources.json
+      # Rust package sources -> python3 flatpak-cargo-generator.py Cargo.lock -o flatpak/cargo-sources.json
       - cargo-sources.json
       # yt-dlp stable binary sources
       - type: file

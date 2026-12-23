@@ -2642,6 +2642,7 @@ version = "0.4.5"
 dependencies = [
  "directories",
  "futures-util",
+ "libc",
  "log",
  "regex",
  "serde",

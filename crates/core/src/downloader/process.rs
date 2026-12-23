@@ -87,6 +87,18 @@ pub fn configure(cmd: &mut Command) {
         .stderr(Stdio::piped());
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
+    // Downloads are paused and cancelled with SIGINT. If the app itself was started with SIGINT
+    // ignored (e.g. from a script with `&`), children would inherit that and never stop.
+    // SAFETY: `signal` is async-signal-safe, so it may run between fork and exec.
+    #[cfg(unix)]
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::signal(libc::SIGINT, libc::SIG_DFL) == libc::SIG_ERR {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
 }
 
 pub fn spawn_streaming(mut cmd: Command) -> io::Result<ProcessHandle> {
@@ -317,6 +329,32 @@ mod tests {
             .await
             .expect("child should exit after being killed")
             .unwrap();
+        assert!(!status.success());
+    }
+
+    /// Started from a script with `&`, the app inherits an ignored SIGINT and would pass that on:
+    /// yt-dlp would then ignore the signal that pauses or cancels it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn children_react_to_sigint_even_if_the_app_ignores_it() {
+        // `trap '' INT` ignores SIGINT for this shell and everything it starts.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", r#"trap '' INT; "$0" --exact "$1" --nocapture --ignored"#])
+            .arg(std::env::current_exe().unwrap())
+            .arg("downloader::process::tests::kills_a_child_while_ignoring_sigint");
+        let status = tokio::time::timeout(Duration::from_secs(30), cmd.status()).await.unwrap().unwrap();
+        assert!(status.success());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "run by children_react_to_sigint_even_if_the_app_ignores_it"]
+    async fn kills_a_child_while_ignoring_sigint() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("20");
+        let mut handle = spawn_streaming(cmd).unwrap();
+        kill_process_tree(handle.pid).unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(5), handle.wait()).await.unwrap().unwrap();
         assert!(!status.success());
     }
 }
