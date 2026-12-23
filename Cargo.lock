@@ -2605,17 +2605,12 @@ name = "neodlp"
 version = "0.4.5"
 dependencies = [
  "base64 0.23.1",
- "directories",
  "fix-path-env",
- "futures-util",
  "log",
  "neodlp-core",
- "regex",
  "reqwest",
  "serde",
  "serde_json",
- "shell-words",
- "sqlx",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
@@ -2631,9 +2626,6 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "tokio",
- "tokio-tungstenite",
- "ulid",
- "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2651,6 +2643,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "ulid",
  "windows-sys 0.101.0",
 ]

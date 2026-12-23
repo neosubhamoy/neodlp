@@ -1,0 +1,215 @@
+//! Everything the running app needs, wired together. A front end builds one [`Core`], reads
+//! [`CoreEvent`](crate::events::CoreEvent)s from the receiver and calls the parts directly.
+
+use crate::downloader::manager::Manager;
+use crate::downloader::repo::Repo;
+use crate::downloader::runner::SidecarRunner;
+use crate::events::{channel, EventReceiver, EventSender};
+use crate::extension::Extension;
+use crate::migrations::migrate;
+use crate::sidecar::Launcher;
+use crate::tools::pot::PotServer;
+use crate::tools::register::{copy_files, linux_files, linux_resource_dir, macos_files};
+use crate::tools::ytdlp::{Platform, UpdaterConfig, YtDlp};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::SqlitePool;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub struct CorePaths {
+    /// Holds `database.db`.
+    pub config_dir: PathBuf,
+    pub resource_dir: PathBuf,
+    pub home_dir: PathBuf,
+    /// `msghost-config.json`, shared with the native-messaging host.
+    pub extension_config: PathBuf,
+}
+
+fn pool_options() -> SqlitePoolOptions {
+    SqlitePoolOptions::new().max_connections(4)
+}
+
+fn connect_options(config_dir: &Path) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(config_dir.join("database.db"))
+        .busy_timeout(Duration::from_secs(5))
+}
+
+/// Opens the database without touching it yet, for a front end that migrates it itself.
+pub fn lazy_database(config_dir: &Path) -> SqlitePool {
+    pool_options().connect_lazy_with(connect_options(config_dir))
+}
+
+/// Opens the database, creating and migrating it as needed.
+pub async fn open_database(config_dir: &Path) -> Result<SqlitePool, String> {
+    std::fs::create_dir_all(config_dir)
+        .map_err(|e| format!("Could not create {}: {e}", config_dir.display()))?;
+    let pool = pool_options()
+        .connect_with(connect_options(config_dir).create_if_missing(true))
+        .await
+        .map_err(|e| format!("Could not open the database: {e}"))?;
+    migrate(&pool).await.map_err(|e| format!("Could not update the database: {e}"))?;
+    Ok(pool)
+}
+
+#[derive(Clone)]
+pub struct Core {
+    pub downloads: Manager<SidecarRunner, EventSender>,
+    pub pot: PotServer<SidecarRunner, EventSender>,
+    pub ytdlp: YtDlp<SidecarRunner, EventSender>,
+    pub extension: Extension,
+    pub repo: Repo,
+    resource_dir: PathBuf,
+    home_dir: PathBuf,
+    flatpak: bool,
+}
+
+impl Core {
+    /// Wires everything up without starting anything; see [`launch`](Self::launch).
+    pub fn new(paths: CorePaths, launcher: Launcher, pool: SqlitePool) -> (Self, EventReceiver) {
+        let (events, receiver) = channel();
+        let flatpak = launcher.is_flatpak();
+        let updater = UpdaterConfig {
+            platform: Platform::current(),
+            flatpak,
+            exe_dir: launcher.exe_dir().to_path_buf(),
+            data_dir: launcher.data_dir().to_path_buf(),
+        };
+        let runner = SidecarRunner::new(launcher);
+        let repo = Repo::new(pool);
+        let core = Self {
+            downloads: Manager::new(
+                repo.clone(),
+                runner.clone(),
+                events.clone(),
+                cfg!(target_os = "macos"),
+            ),
+            pot: PotServer::new(runner.clone(), events.clone()),
+            ytdlp: YtDlp::new(runner, events.clone(), updater),
+            extension: Extension::new(events, !flatpak, paths.extension_config),
+            repo,
+            resource_dir: paths.resource_dir,
+            home_dir: paths.home_dir,
+            flatpak,
+        };
+        (core, receiver)
+    }
+
+    /// The work done once per app start: recover interrupted downloads and bring the PO-token and
+    /// extension servers in line with the saved choices.
+    pub async fn launch(&self) {
+        tokio::join!(self.extension.apply(), async {
+            self.downloads.recover().await;
+            if let Err(e) = self.sync_pot().await {
+                log::warn!("Could not start the POT server at launch: {e}");
+            }
+        });
+    }
+
+    /// Starts, stops or restarts the PO-token server to match the saved settings.
+    pub async fn sync_pot(&self) -> Result<(), String> {
+        let settings = self.repo.load_settings().await.map_err(|e| e.to_string())?;
+        self.pot.apply(&settings).await
+    }
+
+    /// Pauses every download and ends the helper processes, which would outlive the app.
+    pub async fn shutdown(&self) {
+        self.downloads.shutdown().await;
+        self.pot.shutdown();
+    }
+
+    pub async fn register_macos(&self) -> Result<(), String> {
+        if !cfg!(target_os = "macos") {
+            return Err("macOS registration only applies on macOS".into());
+        }
+        let (resources, home) = (self.resource_dir.clone(), self.home_dir.clone());
+        tokio::task::spawn_blocking(move || copy_files(&resources, &home, &macos_files()))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    pub async fn register_linux(&self) -> Result<(), String> {
+        if !cfg!(target_os = "linux") {
+            return Err("Linux registration only applies on Linux".into());
+        }
+        let flatpak = self.flatpak;
+        let resources = linux_resource_dir(flatpak, &self.resource_dir);
+        let home = self.home_dir.clone();
+        tokio::task::spawn_blocking(move || copy_files(&resources, &home, &linux_files(flatpak)))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{self, Config};
+    use crate::events::CoreEvent;
+
+    async fn core(dir: &Path, flatpak: bool) -> (Core, EventReceiver) {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let extension_config = dir.join("msghost-config.json");
+        config::save_to(&extension_config, &Config { port, enabled: true }).unwrap();
+        let paths = CorePaths {
+            config_dir: dir.join("config"),
+            resource_dir: dir.join("resources"),
+            home_dir: dir.join("home"),
+            extension_config,
+        };
+        let pool = open_database(&paths.config_dir).await.unwrap();
+        Core::new(paths, Launcher::new(dir.join("bin"), dir.join("data"), flatpak), pool)
+    }
+
+    #[tokio::test]
+    async fn the_database_is_created_and_reopened() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().join("new/config");
+        let pool = open_database(&config_dir).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('k', 'v')").execute(&pool).await.unwrap();
+        pool.close().await;
+        assert!(config_dir.join("database.db").exists());
+
+        let pool = open_database(&config_dir).await.unwrap();
+        let value: String =
+            sqlx::query_scalar("SELECT value FROM settings WHERE key = 'k'").fetch_one(&pool).await.unwrap();
+        assert_eq!(value, "v");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_database_is_an_error_not_a_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("database.db"), "this is not a database, but it is long enough").unwrap();
+        assert!(open_database(dir.path()).await.is_err());
+        assert!(std::fs::read(dir.path().join("database.db")).unwrap().starts_with(b"this is not"));
+    }
+
+    #[tokio::test]
+    async fn launching_starts_the_extension_server_and_shutdown_is_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, mut events) = core(dir.path(), false).await;
+        core.launch().await;
+        assert!(core.extension.status().await.running);
+        assert!(matches!(events.recv().await, Some(CoreEvent::WsState(s)) if s.running));
+        assert!(core.downloads.list_states().await.unwrap().is_empty());
+        core.shutdown().await;
+        assert!(!core.pot.status().running);
+    }
+
+    #[tokio::test]
+    async fn flatpak_launches_without_the_extension_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _events) = core(dir.path(), true).await;
+        core.launch().await;
+        assert!(!core.extension.status().await.running);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn linux_registration_reports_missing_resources() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _events) = core(dir.path(), false).await;
+        assert!(core.register_linux().await.unwrap_err().contains("Failed to copy"));
+        assert!(core.register_macos().await.is_err());
+    }
+}

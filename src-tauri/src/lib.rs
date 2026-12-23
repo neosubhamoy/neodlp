@@ -4,144 +4,72 @@ mod downloader;
 pub mod linux_graphics;
 mod tools;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use neodlp_core::config::{get_config_path, load_config, save_config, Config};
-use futures_util::{SinkExt, StreamExt};
-use reqwest;
-use serde_json::Value;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use downloader::commands::{LogEvent, RemovedEvent, LOG_EVENT, PROGRESS_EVENT, REMOVED_EVENT, STATE_EVENT};
+use log::{error, info};
+use neodlp_core::app::{lazy_database, Core, CorePaths};
+use neodlp_core::config::{get_config_path, Config};
+use neodlp_core::events::{CoreEvent, EventReceiver};
+use neodlp_core::sidecar::{is_flatpak as running_in_flatpak, Launcher};
+use neodlp_core::websocket::{WsStatus, WEBSOCKET_STATE_EVENT};
+use serde::Serialize;
 use std::{
     collections::{hash_map::DefaultHasher, HashMap},
     env, fs,
     hash::{Hash, Hasher},
-    sync::{Arc, Mutex as StdMutex},
-    time::Duration,
+    sync::Mutex as StdMutex,
 };
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     path::BaseDirectory,
-    Emitter, Manager, State,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, State,
 };
 use tauri_plugin_opener::OpenerExt;
-use futures_util::future::BoxFuture;
-use tokio::{
-    net::TcpStream,
-    sync::{oneshot, Mutex},
-};
-use tokio_tungstenite::accept_async;
-use neodlp_core::websocket::{WsHost, WsServer, WsStatus, WEBSOCKET_STATE_EVENT};
-use log::{info, error};
+use tools::commands::POT_STATE_EVENT;
 
 struct ImageCache(StdMutex<HashMap<String, String>>);
 
-struct ResponseChannel {
-    sender: Option<oneshot::Sender<String>>,
+fn emit<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: S) {
+    if let Err(e) = app.emit(event, payload) {
+        log::warn!("Could not emit {event}: {e}");
+    }
 }
 
-struct WebSocketState {
-    sender: Option<
-        futures_util::stream::SplitSink<
-            tokio_tungstenite::WebSocketStream<TcpStream>,
-            tokio_tungstenite::tungstenite::Message,
-        >,
-    >,
-    response_channel: ResponseChannel,
-    config: Config,
-}
-
-/// Connects the extension server to the app: status goes to the UI, connections to
-/// `handle_connection`.
-struct TauriWsHost {
-    app: tauri::AppHandle,
-}
-
-impl WsHost for TauriWsHost {
-    fn status_changed(&self, status: &WsStatus) {
-        if let Err(e) = self.app.emit(WEBSOCKET_STATE_EVENT, status) {
-            log::warn!("Could not emit {WEBSOCKET_STATE_EVENT}: {e}");
+/// Passes everything the backend reports on to the webview, in order.
+async fn forward_events(app: AppHandle, mut events: EventReceiver) {
+    while let Some(event) = events.recv().await {
+        match event {
+            CoreEvent::DownloadState(state) => emit(&app, STATE_EVENT, state),
+            CoreEvent::Progress(progress) => emit(&app, PROGRESS_EVENT, progress),
+            CoreEvent::Removed(id) => emit(&app, REMOVED_EVENT, RemovedEvent { download_id: &id }),
+            CoreEvent::Log { level, source, message } => {
+                emit(&app, LOG_EVENT, LogEvent { level, source: &source, message: &message })
+            }
+            CoreEvent::PotState(status) => emit(&app, POT_STATE_EVENT, status),
+            CoreEvent::WsState(status) => emit(&app, WEBSOCKET_STATE_EVENT, status),
+            CoreEvent::ExtensionRequest(request) => emit(&app, "websocket-message", request),
         }
     }
-
-    fn serve(&self, stream: TcpStream) -> BoxFuture<'static, ()> {
-        Box::pin(handle_connection(stream, self.app.clone()))
-    }
-}
-
-type ExtensionServer = Arc<WsServer<TauriWsHost>>;
-
-/// Saves the server's port and whether it should run, so the next launch matches.
-async fn save_server_config(
-    state: &Mutex<WebSocketState>,
-    status: &WsStatus,
-) -> Result<Config, String> {
-    let mut state = state.lock().await;
-    state.config.port = status.port;
-    state.config.enabled = status.enabled;
-    save_config(&state.config)?;
-    Ok(state.config.clone())
-}
-
-/// Forgets the extension connection after the server dropped it.
-async fn forget_connection(state: &Mutex<WebSocketState>) {
-    let mut state = state.lock().await;
-    state.sender = None;
-    state.response_channel.sender = None;
 }
 
 #[tauri::command]
-async fn get_websocket_status(server: State<'_, ExtensionServer>) -> Result<WsStatus, String> {
-    Ok(server.status().await)
+async fn get_websocket_status(core: State<'_, Core>) -> Result<WsStatus, String> {
+    Ok(core.extension.status().await)
 }
 
 #[tauri::command]
-async fn start_websocket_server(
-    server: State<'_, ExtensionServer>,
-    state: State<'_, Arc<Mutex<WebSocketState>>>,
-) -> Result<WsStatus, String> {
-    let status = server.start().await;
-    if !status.supported {
-        return Err("The extension server isn't available in the Flatpak version".into());
-    }
-    save_server_config(&state, &status).await?;
-    if status.running {
-        Ok(status)
-    } else {
-        Err(status.error.unwrap_or_else(|| "The extension server didn't start".into()))
-    }
+async fn start_websocket_server(core: State<'_, Core>) -> Result<WsStatus, String> {
+    core.extension.start().await
 }
 
 #[tauri::command]
-async fn stop_websocket_server(
-    server: State<'_, ExtensionServer>,
-    state: State<'_, Arc<Mutex<WebSocketState>>>,
-) -> Result<WsStatus, String> {
-    let status = server.stop().await;
-    forget_connection(&state).await;
-    if status.supported {
-        save_server_config(&state, &status).await?;
-    }
-    Ok(status)
-}
-
-/// Moves the server to `port` (restarting it there only if it should run) and saves the port.
-async fn change_port(
-    port: u16,
-    server: &WsServer<TauriWsHost>,
-    state: &Mutex<WebSocketState>,
-) -> Result<Config, String> {
-    let status = server.set_port(port).await;
-    forget_connection(state).await;
-    let config = save_server_config(state, &status).await?;
-    match status.error {
-        Some(e) if !status.running => Err(e),
-        _ => Ok(config),
-    }
+async fn stop_websocket_server(core: State<'_, Core>) -> Result<WsStatus, String> {
+    core.extension.stop().await
 }
 
 #[tauri::command]
-async fn get_config(state: tauri::State<'_, Arc<Mutex<WebSocketState>>>) -> Result<Config, String> {
-    let state = state.lock().await;
-    Ok(state.config.clone())
+async fn get_config(core: State<'_, Core>) -> Result<Config, String> {
+    Ok(core.extension.config().await)
 }
 
 #[tauri::command]
@@ -154,7 +82,7 @@ fn get_config_file_path() -> Result<String, String> {
 
 #[tauri::command]
 fn is_flatpak() -> bool {
-    neodlp_core::sidecar::is_flatpak()
+    running_in_flatpak()
 }
 
 #[tauri::command]
@@ -165,54 +93,23 @@ fn get_appimage_path() -> Option<String> {
 /// Changes the port. Whether the server runs is kept as it is (only `port` is read from
 /// `new_config`); use start/stop for that.
 #[tauri::command]
-async fn update_config(
-    new_config: Config,
-    server: State<'_, ExtensionServer>,
-    state: State<'_, Arc<Mutex<WebSocketState>>>,
-) -> Result<Config, String> {
-    change_port(new_config.port, &server, &state).await
-}
-
-/// Resets the port to the default; a stopped server stays stopped.
-#[tauri::command]
-async fn reset_config(
-    server: State<'_, ExtensionServer>,
-    state: State<'_, Arc<Mutex<WebSocketState>>>,
-) -> Result<Config, String> {
-    change_port(Config::default().port, &server, &state).await
+async fn update_config(new_config: Config, core: State<'_, Core>) -> Result<Config, String> {
+    core.extension.set_port(new_config.port).await
 }
 
 #[tauri::command]
-async fn send_to_extension(
-    message: String,
-    state: tauri::State<'_, Arc<Mutex<WebSocketState>>>,
-) -> Result<(), String> {
-    let mut state = state.lock().await;
-    if let Some(sender) = &mut state.sender {
-        sender
-            .send(tokio_tungstenite::tungstenite::Message::Text(
-                message.into(),
-            ))
-            .await
-            .map_err(|e| format!("Failed to send message: {}", e))?;
-        Ok(())
-    } else {
-        Err("No active WebSocket connection".to_string())
-    }
+async fn reset_config(core: State<'_, Core>) -> Result<Config, String> {
+    core.extension.reset().await
 }
 
 #[tauri::command]
-async fn receive_frontend_response(
-    response: String,
-    state: tauri::State<'_, Arc<Mutex<WebSocketState>>>,
-) -> Result<(), String> {
-    let mut state = state.lock().await;
-    if let Some(sender) = state.response_channel.sender.take() {
-        sender
-            .send(response)
-            .map_err(|e| format!("Failed to send response: {:?}", e))?;
-    }
-    Ok(())
+async fn send_to_extension(message: String, core: State<'_, Core>) -> Result<(), String> {
+    core.extension.send(message).await
+}
+
+#[tauri::command]
+async fn receive_frontend_response(response: String, core: State<'_, Core>) -> Result<(), String> {
+    core.extension.respond(response).await
 }
 
 #[tauri::command]
@@ -338,13 +235,6 @@ pub async fn run() {
             kind: tauri_plugin_sql::MigrationKind::Up,
         })
         .collect();
-    let config = load_config();
-    let (port, server_enabled) = (config.port, config.enabled);
-    let websocket_state = Arc::new(Mutex::new(WebSocketState {
-        sender: None,
-        response_channel: ResponseChannel { sender: None },
-        config,
-    }));
 
     let args: Vec<String> = env::args().collect();
     let start_hidden = args.contains(&"--hidden".to_string());
@@ -375,7 +265,6 @@ pub async fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .manage(ImageCache(StdMutex::new(HashMap::new())))
-        .manage(websocket_state.clone())
         .setup(move |app| {
             // The SQL plugin has already created and migrated `database.db` in the app config dir
             // (it runs during plugin setup), so open that same file. The pool connects lazily, which
@@ -384,33 +273,19 @@ pub async fn run() {
                 .path()
                 .app_config_dir()
                 .map_err(|e| format!("Failed to resolve the app config dir: {}", e))?;
-            let db_options = SqliteConnectOptions::new()
-                .filename(config_dir.join("database.db"))
-                .busy_timeout(Duration::from_secs(5));
-            let pool = SqlitePoolOptions::new()
-                .max_connections(4)
-                .connect_lazy_with(db_options);
-            let launcher = neodlp_core::sidecar::Launcher::for_current_app(
-                app.path().data_dir().unwrap_or_default(),
-            )
-            .map_err(|e| format!("Failed to locate the app's executable: {}", e))?;
-            let download_manager = downloader::commands::new_app_manager(
-                app.handle().clone(),
-                launcher.clone(),
-                pool.clone(),
-            );
-            app.manage(download_manager.clone());
-            let tools = tools::commands::new_tools(app.handle().clone(), launcher);
-            app.manage(tools.clone());
-            let settings = neodlp_core::downloader::repo::Repo::new(pool);
-            app.manage(settings.clone());
-            tauri::async_runtime::spawn(async move {
-                download_manager.recover().await;
-                // Bring the PO-token server in line with the saved settings.
-                if let Err(e) = tools::commands::sync_pot_server_with(&tools, &settings).await {
-                    log::warn!("Could not start the POT server at launch: {}", e);
-                }
-            });
+            let launcher = Launcher::for_current_app(app.path().data_dir().unwrap_or_default())
+                .map_err(|e| format!("Failed to locate the app's executable: {}", e))?;
+            let pool = lazy_database(&config_dir);
+            let paths = CorePaths {
+                config_dir,
+                resource_dir: app.path().resource_dir()?,
+                home_dir: app.path().home_dir()?,
+                extension_config: get_config_path().ok_or("Could not determine config path")?,
+            };
+            let (core, events) = Core::new(paths, launcher, pool);
+            app.manage(core.clone());
+            tauri::async_runtime::spawn(forward_events(app.handle().clone(), events));
+            tauri::async_runtime::spawn(async move { core.launch().await });
 
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)
                 .map_err(|e| format!("Failed to create quit menu item: {}", e))?;
@@ -432,8 +307,7 @@ pub async fn run() {
                     "quit" => {
                         let app_handle = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            let manager = app_handle.state::<downloader::commands::AppManager>();
-                            manager.shutdown().await;
+                            app_handle.state::<Core>().shutdown().await;
                             app_handle.exit(0);
                         });
                     }
@@ -477,18 +351,6 @@ pub async fn run() {
                 window.show().unwrap();
             }
 
-            // The extension server runs unless it was stopped; never under Flatpak.
-            let server: ExtensionServer = Arc::new(WsServer::new(
-                TauriWsHost { app: app.handle().clone() },
-                !neodlp_core::sidecar::is_flatpak(),
-                port,
-                server_enabled,
-            ));
-            app.manage(server.clone());
-            tauri::async_runtime::spawn(async move {
-                server.apply().await;
-            });
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -529,77 +391,9 @@ pub async fn run() {
         .run(|app, event| {
             // Child processes outlive their parent, so stop the POT server explicitly.
             if let tauri::RunEvent::Exit = event {
-                if let Some(tools) = app.try_state::<tools::commands::Tools>() {
-                    tools.pot.shutdown();
+                if let Some(core) = app.try_state::<Core>() {
+                    core.pot.shutdown();
                 }
             }
         });
-}
-
-async fn handle_connection(stream: TcpStream, app_handle: tauri::AppHandle) {
-    // Anything that isn't a WebSocket handshake (e.g. a port probe) is just dropped.
-    let ws_stream = match accept_async(stream).await {
-        Ok(ws) => ws,
-        Err(e) => {
-            log::warn!("Rejected a non-WebSocket connection to the extension server: {}", e);
-            return;
-        }
-    };
-    let (ws_sender, mut ws_receiver) = ws_stream.split();
-
-    // Store the sender in the shared state
-    {
-        let state = app_handle.state::<Arc<Mutex<WebSocketState>>>();
-        let mut state = state.lock().await;
-        state.sender = Some(ws_sender);
-    }
-
-    println!("New WebSocket connection established");
-
-    while let Some(msg) = ws_receiver.next().await {
-        if let Ok(msg) = msg {
-            if let Ok(text) = msg.to_text() {
-                println!("Received message: {}", text);
-
-                // Parse the JSON message
-                if let Ok(json_value) = serde_json::from_str::<Value>(text) {
-                    // Create a new channel for this request
-                    let (response_sender, response_receiver) = oneshot::channel();
-                    {
-                        let state = app_handle.state::<Arc<Mutex<WebSocketState>>>();
-                        let mut state = state.lock().await;
-                        state.response_channel.sender = Some(response_sender);
-                    }
-
-                    // Emit an event to the frontend
-                    app_handle
-                        .emit_to("main", "websocket-message", json_value)
-                        .unwrap();
-
-                    // Wait for the response from the frontend
-                    let response = response_receiver
-                        .await
-                        .unwrap_or_else(|e| format!("Error receiving response: {:?}", e));
-
-                    // Send the response back through WebSocket
-                    let state = app_handle.state::<Arc<Mutex<WebSocketState>>>();
-                    let mut state = state.lock().await;
-                    if let Some(sender) = &mut state.sender {
-                        let _ = sender
-                            .send(tokio_tungstenite::tungstenite::Message::Text(
-                                response.into(),
-                            ))
-                            .await;
-                    }
-                }
-            }
-        }
-    }
-
-    println!("WebSocket connection closed");
-
-    // Remove the sender from the shared state when the connection closes
-    let state = app_handle.state::<Arc<Mutex<WebSocketState>>>();
-    let mut state = state.lock().await;
-    state.sender = None;
 }

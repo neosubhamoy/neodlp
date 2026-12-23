@@ -1,7 +1,7 @@
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `msghost-config.json`. The native-messaging host reads only `port` from the same file.
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -32,15 +32,21 @@ pub fn get_config_path() -> Option<PathBuf> {
     get_config_dir().map(|dir| dir.join("msghost-config.json"))
 }
 
-pub fn load_config() -> Config {
-    if let Some(config_path) = get_config_path() {
-        if let Ok(content) = fs::read_to_string(config_path) {
-            if let Ok(config) = serde_json::from_str(&content) {
-                return config;
-            }
-        }
+/// The saved config, or the defaults if there is none or it can't be read.
+pub fn load_from(path: &Path) -> Config {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_to(path: &Path, config: &Config) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("Failed to create config directory: {e}"))?;
     }
-    Config::default()
+    let content = serde_json::to_string_pretty(config)
+        .map_err(|e| format!("Failed to serialize config: {e}"))?;
+    fs::write(path, content).map_err(|e| format!("Failed to write config file: {e}"))
 }
 
 #[cfg(test)]
@@ -65,20 +71,13 @@ mod tests {
     fn the_server_runs_by_default() {
         assert!(Config::default().enabled);
     }
-}
 
-pub fn save_config(config: &Config) -> Result<(), String> {
-    let config_dir =
-        get_config_dir().ok_or_else(|| "Could not determine config directory".to_string())?;
-
-    fs::create_dir_all(&config_dir)
-        .map_err(|e| format!("Failed to create config directory: {}", e))?;
-
-    let config_path = config_dir.join("msghost-config.json");
-    let content = serde_json::to_string_pretty(config)
-        .map_err(|e| format!("Failed to serialize config: {}", e))?;
-
-    fs::write(config_path, content).map_err(|e| format!("Failed to write config file: {}", e))?;
-
-    Ok(())
+    #[test]
+    fn a_missing_or_broken_file_means_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.json");
+        assert_eq!(load_from(&path).port, 53511);
+        fs::write(&path, "{broken").unwrap();
+        assert_eq!(load_from(&path).port, 53511);
+    }
 }

@@ -7,23 +7,17 @@
 //! * `app://log`           – `{level, source, message}` with level `info|warning|error|progress`;
 //!   shared by the downloader and the helper tools
 
-use neodlp_core::downloader::manager::{
-    Events, LogLevel, Manager, MetadataParams, Paths, ProgressEvent, StartParams,
-};
-use neodlp_core::downloader::repo::{DownloadState, Repo};
-use neodlp_core::downloader::runner::SidecarRunner;
-use neodlp_core::sidecar::Launcher;
+use neodlp_core::app::Core;
+use neodlp_core::downloader::manager::{LogLevel, MetadataParams, Paths, StartParams};
+use neodlp_core::downloader::repo::DownloadState;
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::SqlitePool;
-use tauri::{AppHandle, Emitter, State};
+use tauri::State;
 
 pub const STATE_EVENT: &str = "download://state";
 pub const PROGRESS_EVENT: &str = "download://progress";
 pub const REMOVED_EVENT: &str = "download://removed";
 pub const LOG_EVENT: &str = "app://log";
-
-pub type AppManager = Manager<SidecarRunner, TauriEvents>;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct RemovedEvent<'a> {
@@ -37,108 +31,67 @@ pub struct LogEvent<'a> {
     pub message: &'a str,
 }
 
-/// Forwards download events to the webview.
-pub struct TauriEvents {
-    app: AppHandle,
-}
-
-impl TauriEvents {
-    fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) {
-        if let Err(e) = self.app.emit(event, payload) {
-            log::warn!("Could not emit {event}: {e}");
-        }
-    }
-}
-
-impl Events for TauriEvents {
-    fn state(&self, state: &DownloadState) {
-        self.emit(STATE_EVENT, state);
-    }
-
-    fn progress(&self, event: &ProgressEvent) {
-        self.emit(PROGRESS_EVENT, event);
-    }
-
-    fn removed(&self, download_id: &str) {
-        self.emit(REMOVED_EVENT, RemovedEvent { download_id });
-    }
-
-    fn log(&self, level: LogLevel, source: &str, message: &str) {
-        self.emit(LOG_EVENT, LogEvent { level, source, message });
-    }
-}
-
-/// Builds the manager for the running app. `pool` may be lazy: nothing touches the database until
-/// the first command.
-pub fn new_app_manager(app: AppHandle, launcher: Launcher, pool: SqlitePool) -> AppManager {
-    Manager::new(
-        Repo::new(pool),
-        SidecarRunner::new(launcher),
-        TauriEvents { app },
-        cfg!(target_os = "macos"),
-    )
-}
-
 #[tauri::command]
 pub async fn fetch_video_metadata(
-    manager: State<'_, AppManager>,
+    core: State<'_, Core>,
     params: MetadataParams,
 ) -> Result<Value, String> {
-    manager.fetch_video_metadata(params).await
+    core.downloads.fetch_video_metadata(params).await
 }
 
 #[tauri::command]
-pub fn cancel_metadata_fetch(manager: State<'_, AppManager>) {
-    manager.cancel_metadata_fetch();
+pub fn cancel_metadata_fetch(core: State<'_, Core>) {
+    core.downloads.cancel_metadata_fetch();
 }
 
 #[tauri::command]
 pub async fn start_download(
-    manager: State<'_, AppManager>,
+    core: State<'_, Core>,
     params: StartParams,
 ) -> Result<String, String> {
-    manager.start_download(params).await
+    core.downloads.start_download(params).await
 }
 
 #[tauri::command]
-pub async fn pause_download(manager: State<'_, AppManager>, download_id: String) -> Result<(), String> {
-    manager.pause_download(&download_id).await
+pub async fn pause_download(core: State<'_, Core>, download_id: String) -> Result<(), String> {
+    core.downloads.pause_download(&download_id).await
 }
 
 #[tauri::command]
-pub async fn resume_download(manager: State<'_, AppManager>, download_id: String) -> Result<(), String> {
-    manager.resume_download(&download_id).await
+pub async fn resume_download(core: State<'_, Core>, download_id: String) -> Result<(), String> {
+    core.downloads.resume_download(&download_id).await
 }
 
 /// Cancels a running download, or deletes a stored one (queued, paused, errored, completed).
 #[tauri::command]
-pub async fn cancel_download(manager: State<'_, AppManager>, download_id: String) -> Result<(), String> {
-    manager.cancel_download(&download_id).await
+pub async fn cancel_download(core: State<'_, Core>, download_id: String) -> Result<(), String> {
+    core.downloads.cancel_download(&download_id).await
 }
 
 #[tauri::command]
-pub async fn list_download_states(manager: State<'_, AppManager>) -> Result<Vec<DownloadState>, String> {
-    manager.list_states().await
+pub async fn list_download_states(core: State<'_, Core>) -> Result<Vec<DownloadState>, String> {
+    core.downloads.list_states().await
 }
 
 /// Where yt-dlp keeps partial files and puts finished ones.
 // Async on purpose: it starts background work, which needs the async runtime.
 #[tauri::command]
-pub async fn set_download_paths(manager: State<'_, AppManager>, temp_dir: String, download_dir: String) -> Result<(), String> {
-    manager.set_paths(Paths { temp_dir, download_dir });
+pub async fn set_download_paths(core: State<'_, Core>, temp_dir: String, download_dir: String) -> Result<(), String> {
+    core.downloads.set_paths(Paths { temp_dir, download_dir });
     Ok(())
 }
 
 /// Pauses every download; called before the app quits.
 #[tauri::command]
-pub async fn shutdown_downloads(manager: State<'_, AppManager>) -> Result<(), String> {
-    manager.shutdown().await;
+pub async fn shutdown_downloads(core: State<'_, Core>) -> Result<(), String> {
+    core.downloads.shutdown().await;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use neodlp_core::downloader::manager::ProgressEvent;
     use serde_json::json;
 
     #[test]
