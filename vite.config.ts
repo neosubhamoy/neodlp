@@ -43,8 +43,15 @@ export default defineConfig(async () => ({
 				}
 			: undefined,
 		watch: {
-			// 3. tell vite to ignore watching `src-tauri` and the separate `extension`, `website` projects
-			ignored: ["**/src-tauri/**", "**/extension/**", "**/website/**"],
+			// 3. tell vite to ignore watching `src-tauri` and the separate `extension`, `website` projects, and package manager directories, since we don't want to rebuild the app when those files change
+			ignored: [
+				"**/src-tauri/**",
+				"**/extension/**",
+				"**/website/**",
+				"**/homebrew/**",
+				"**/flatpak/**",
+				"**/aur/**",
+			],
 		},
 	},
 	resolve: {

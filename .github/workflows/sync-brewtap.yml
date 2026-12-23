@@ -1,0 +1,41 @@
+on: workflow_dispatch
+
+name: Sync Homebrew Package to Tap
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout NeoDLP
+        uses: actions/checkout@v7
+
+      - name: Checkout Homebrew Tap
+        uses: actions/checkout@v7
+        with:
+          repository: neosubhamoy/homebrew-tap
+          token: ${{ secrets.SYNC_TOKEN }}
+          path: homebrew-tap
+
+      - name: Sync Homebrew files
+        run: |
+          rsync -av --delete \
+            --exclude='/.git' \
+            homebrew/ homebrew-tap/
+
+      - name: Create Pull Request to dev
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.SYNC_TOKEN }}
+          path: homebrew-tap
+          branch: automated/sync-brewtap-from-neodlp
+          delete-branch: true
+          title: "chore: sync homebrew package from upstream"
+          commit-message: "chore: sync homebrew package from upstream"
+          body: |
+            Automated synchronization from:
+            neosubhamoy/neodlp
+
+            ⚠️ Please review and test before merging.

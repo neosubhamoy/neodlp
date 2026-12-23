@@ -1,6 +1,10 @@
 on:
-  release:
-    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag (e.g. v0.4.5)'
+        required: true
+        type: string
 
 name: 🚀 Publish to WinGet
 jobs:
@@ -9,11 +13,11 @@ jobs:
     steps:
       - name: 🛠️ Get release version
         id: get-version
-        run: |
-          $VERSION="${{ github.event.release.tag_name }}" -replace '^v|[^0-9.]'
-          "version=$VERSION" >> $env:GITHUB_OUTPUT
         shell: pwsh
-        
+        run: |
+          $VERSION="${{ inputs.tag_name }}" -replace '^v|[^0-9.]'
+          "version=$VERSION" >> $env:GITHUB_OUTPUT
+
       - name: 🚀 Send PR to winget-pkgs repo
         uses: vedantmgoyal9/winget-releaser@main
         with:

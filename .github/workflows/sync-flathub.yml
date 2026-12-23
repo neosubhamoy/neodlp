@@ -1,0 +1,57 @@
+on: workflow_dispatch
+
+name: Sync Flatpak to Flathub Fork
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout NeoDLP
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Checkout personal Flathub fork
+        uses: actions/checkout@v7
+        with:
+          repository: neosubhamoy/com.neosubhamoy.neodlp
+          ref: dev
+          token: ${{ secrets.SYNC_TOKEN }}
+          path: flathub
+          submodules: true
+
+      - name: Sync Flatpak files
+        run: |
+          rsync -av --delete \
+            --exclude='/.git' \
+            --exclude='/shared-modules/' \
+            flatpak/ flathub/
+
+      - name: Sync shared-modules commit
+        run: |
+          COMMIT=$(git -C flatpak/shared-modules rev-parse HEAD)
+
+          git -C flathub/shared-modules fetch origin
+
+          git -C flathub/shared-modules checkout "$COMMIT"
+
+          git -C flathub add shared-modules .gitmodules
+
+      - name: Create Pull Request to dev
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.SYNC_TOKEN }}
+          path: flathub
+          base: dev
+          branch: automated/sync-flathub-from-neodlp
+          delete-branch: true
+          title: "chore: sync flatpak from upstream"
+          commit-message: "chore: sync flatpak from upstream"
+          body: |
+            Automated synchronization from:
+            neosubhamoy/neodlp
+
+            ⚠️ Please review and test before merging.
