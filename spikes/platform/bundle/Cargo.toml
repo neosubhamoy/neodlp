@@ -1,0 +1,10 @@
+[package]
+name = "bundle-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tauri-bundler = "=2.10.6"
+tauri-utils = "2"
+env_logger = "0.11"

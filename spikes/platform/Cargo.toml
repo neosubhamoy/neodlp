@@ -1,0 +1,10 @@
+# Throwaway checks for the GPUI rewrite (Phase 0). Delete once Windows and macOS are confirmed.
+[workspace]
+resolver = "3"
+members = ["app", "bundle"]
+
+[profile.dev]
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 1
