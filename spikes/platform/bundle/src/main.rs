@@ -57,7 +57,9 @@ fn main() {
                 provider_short_name: Some("neosubhamoy".into()),
                 ..Default::default()
             },
+            #[allow(deprecated)] // the default is relative to the current directory
             windows: WindowsSettings {
+                icon_path: tauri.join("icons/icon.ico"),
                 webview_install_mode: WebviewInstallMode::Skip,
                 wix: Some(WixSettings {
                     fragment_paths: vec![tauri.join("installer/windows/wix/reg-fragment.wxs")],

@@ -6,6 +6,8 @@ param(
 	[Parameter(Mandatory)][string]$Bundles
 )
 $ErrorActionPreference = "Stop"
+# Annotations are readable without signing in, unlike logs.
+trap { Write-Host "::error title=Upgrade test ($Kind)::$_"; exit 1 }
 if (-not $env:GITHUB_ACTIONS) { throw "This installs and removes programs; run it in GitHub Actions only." }
 
 function Get-Entries {

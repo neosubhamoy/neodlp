@@ -133,7 +133,14 @@ jobs:
         id: package
         if: ${{ !cancelled() }}
         run: |
-          "$CARGO_TARGET_DIR/debug/bundle-spike" "$OUT" "$GITHUB_WORKSPACE" "${{ matrix.target }}"
+          CODE=0
+          "$CARGO_TARGET_DIR/debug/bundle-spike" "$OUT" "$GITHUB_WORKSPACE" "${{ matrix.target }}" > "$OUT/package.log" 2>&1 || CODE=$?
+          cat "$OUT/package.log"
+          if [ $CODE -ne 0 ]; then
+            # Annotations are readable without signing in, unlike logs.
+            echo "::error title=Packaging failed::$(tail -n 15 "$OUT/package.log" | tr -d '\r' | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit $CODE
+          fi
           find "$OUT/bundle" -type f
 
       - name: 🍎 Run the packaged app
@@ -166,6 +173,7 @@ jobs:
           name: gpui-${{ matrix.runner }}
           path: |
             out/check.log
+            out/package.log
             out/screenshot.png
             out/*-install.log
             out/bundle/**/*.exe
