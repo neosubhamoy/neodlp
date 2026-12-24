@@ -11,7 +11,7 @@ use crate::migrations::migrate;
 use crate::logic::media::Media;
 use crate::settings::{self, DownloadSettings, Settings};
 use crate::sidecar::{mpv_libraries, Launcher};
-use crate::preview::{self, player::Player, source::Source};
+use crate::preview::{self, player::{Player, PreviewError}, source::Source};
 use crate::stored::Store;
 use crate::tools::pot::PotServer;
 use crate::tools::register::{copy_files, linux_files, linux_resource_dir, macos_files};
@@ -143,22 +143,22 @@ impl Core {
 
     /// Plays a video that a search has found. `fresh` asks yt-dlp for its streams again, which
     /// also happens if they have expired.
-    pub async fn preview(&self, media: Media, fresh: bool) -> Result<Box<dyn Player>, String> {
+    pub async fn preview(&self, media: Media, fresh: bool) -> Result<Box<dyn Player>, PreviewError> {
         let settings = self.repo.load_settings().await.map_err(|e| e.to_string())?;
         let proxy = preview_proxy(&settings)?;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let source = match Source::find(&media, now).filter(|_| !fresh) {
             Some(source) => source,
             None => {
-                let url = media.webpage_url.or(media.original_url).ok_or("The video has no address")?;
+                let url = media.webpage_url.or(media.original_url).ok_or_else(|| "The video has no address".to_string())?;
                 let json = self.downloads.fetch_streams(&url).await?;
-                Source::find(&Media::from_json(&json), now).ok_or("There is no stream to play")?
+                Source::find(&Media::from_json(&json), now).ok_or_else(|| "There is no stream to play".to_string())?
             }
         };
         let (libraries, closing) = (self.mpv.clone(), self.closing.clone());
         let open = move || {
             if closing.load(Ordering::SeqCst) {
-                return Err("The app is closing".into());
+                return Err(PreviewError::Other("The app is closing".into()));
             }
             preview::open(&source, proxy.as_deref(), &libraries)
         };
@@ -247,7 +247,7 @@ mod tests {
                 "url": "http://127.0.0.1:9/v", "protocol": "http", "height": 360, "vcodec": "avc1", "acodec": "mp4a",
             }],
         }));
-        assert_eq!(core.preview(media, false).await.err().unwrap(), "The app is closing");
+        assert_eq!(core.preview(media, false).await.err(), Some(PreviewError::Other("The app is closing".into())));
     }
 
     /// Needs the network, `npm run download` and mpv's library.

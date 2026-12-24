@@ -1,7 +1,7 @@
 //! Choosing the part of a video to download.
 
+use super::preview::Preview;
 use super::state::Downloader;
-use crate::images::ImageSize;
 use crate::state::AppState;
 use crate::ui::dialog::{
     DialogHandle, dialog_close, dialog_description, dialog_header, dialog_popup, dialog_title,
@@ -10,10 +10,8 @@ use crate::ui::dialog::{
 use crate::ui::slider::Slider;
 use crate::ui::theme::{UiTheme, primitives::text};
 use crate::widgets::number_input::{Changed, NumberInput};
-use crate::widgets::thumbnail::Thumbnail;
-use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, FontWeight, Subscription, Window, div};
+use gpui_kit::{App, Context, Entity, FontWeight, Subscription, Window, div};
 use neodlp_core::logic::format;
 use neodlp_core::logic::media::Media;
 use neodlp_core::logic::selection::Trim;
@@ -23,6 +21,7 @@ pub struct Trimmer {
     downloader: Entity<Downloader>,
     start: Entity<NumberInput>,
     end: Entity<NumberInput>,
+    preview: Entity<Preview>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -51,6 +50,7 @@ impl Trimmer {
             downloader,
             start,
             end,
+            preview: cx.new(Preview::new),
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -78,6 +78,9 @@ impl Trimmer {
                 input.set_value(trim.end, window, cx);
             });
         }
+        let media = video(self.downloader.read(cx)).cloned();
+        self.preview
+            .update(cx, |preview, cx| preview.show(media, cx));
         cx.notify();
     }
 
@@ -103,10 +106,11 @@ fn video(state: &Downloader) -> Option<&Media> {
 impl Render for Trimmer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let trim = self.trim(cx);
-        let media = video(self.downloader.read(cx));
-        let thumbnail = media
-            .filter(|media| media.is_youtube())
-            .map(|media| media.thumbnail.clone());
+        if !self.dialog.is_open() {
+            // However it was closed, nobody sees or hears it any more.
+            self.preview.update(cx, |preview, cx| preview.stop(cx));
+        }
+        let preview = self.preview.clone();
         let (start, end) = (self.start.clone(), self.end.clone());
         let slide =
             cx.listener(|this, values: &[f64; 2], _, cx| this.set(values[0], values[1], cx));
@@ -142,13 +146,7 @@ impl Render for Trimmer {
                         .flex()
                         .flex_col()
                         .gap(theme.space(3.))
-                        .child(match thumbnail {
-                            // The preview will play here.
-                            Some(url) => Thumbnail::new("trim-preview", url, ImageSize::Full)
-                                .radius(theme.radius.lg)
-                                .into_any_element(),
-                            None => no_preview(cx).into_any_element(),
-                        })
+                        .child(preview)
                         .child(
                             div()
                                 .mt(theme.space(1.))
@@ -178,40 +176,6 @@ impl Render for Trimmer {
             cx,
         )
     }
-}
-
-fn no_preview(cx: &App) -> Div {
-    let theme = UiTheme::read(cx);
-    let muted = theme.colors.muted_foreground;
-    div()
-        .w_full()
-        .aspect_ratio(16. / 9.)
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(theme.space(2.))
-        .rounded(theme.radius.md)
-        .border_2()
-        .border_dashed()
-        .border_color(theme.colors.primary.opacity(0.5))
-        .bg(theme.colors.background)
-        .child(
-            lucide(LucideIcon::EyeOff)
-                .size(theme.space(6.))
-                .text_color(theme.colors.primary),
-        )
-        .child(
-            text::sm(div(), theme)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(muted)
-                .child("Preview Unavailable"),
-        )
-        .child(
-            text::xs(div(), theme)
-                .text_color(muted)
-                .child("Currently, only YouTube videos can be previewed."),
-        )
 }
 
 #[cfg(test)]

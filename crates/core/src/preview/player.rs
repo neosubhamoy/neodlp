@@ -26,6 +26,20 @@ pub struct Status {
     pub error: Option<String>,
 }
 
+/// Why there is no player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewError {
+    /// mpv's library isn't installed.
+    NoLibrary(String),
+    Other(String),
+}
+
+impl From<String> for PreviewError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
 /// Plays until it is dropped.
 pub trait Player: Send {
     /// What it shows. Only one can listen.

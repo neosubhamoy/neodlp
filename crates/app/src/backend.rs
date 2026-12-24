@@ -15,6 +15,7 @@ use neodlp_core::links::{self, Browser};
 use neodlp_core::logic::media::Media;
 use neodlp_core::logic::startup::download_paths;
 use neodlp_core::paths::AppPaths;
+use neodlp_core::preview::player::{Player, PreviewError};
 use neodlp_core::settings::Settings;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
 use neodlp_core::websocket::WsStatus;
@@ -77,6 +78,8 @@ pub trait Backend: 'static {
     /// Looks up what a URL has to offer. The answer to a cancelled one is of no use.
     fn fetch_metadata(&self, url: &str) -> Reply<Result<Media, String>>;
     fn cancel_metadata_fetch(&self);
+    /// Plays a video. `fresh` asks for its streams again instead of using those in `media`.
+    fn preview(&self, media: &Media, fresh: bool) -> Reply<Result<Box<dyn Player>, PreviewError>>;
     /// Starts a download or queues it, and returns its id.
     fn start_download(&self, params: StartParams) -> Reply<Result<String, String>>;
     fn pause_download(&self, id: &str) -> Reply<Result<(), String>>;
@@ -258,6 +261,11 @@ impl Backend for CoreBackend {
         let core = self.core.clone();
         self.runtime
             .spawn(async move { core.downloads.cancel_metadata_fetch() });
+    }
+
+    fn preview(&self, media: &Media, fresh: bool) -> Reply<Result<Box<dyn Player>, PreviewError>> {
+        let (core, media) = (self.core.clone(), media.clone());
+        self.run(async move { core.preview(media, fresh).await })
     }
 
     fn start_download(&self, params: StartParams) -> Reply<Result<String, String>> {

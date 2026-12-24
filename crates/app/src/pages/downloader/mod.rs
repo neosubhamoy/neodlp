@@ -4,6 +4,7 @@ pub mod bottom_bar;
 pub mod configuration;
 pub mod options;
 pub mod playlist;
+pub mod preview;
 pub mod search;
 pub mod state;
 pub mod trimmer;

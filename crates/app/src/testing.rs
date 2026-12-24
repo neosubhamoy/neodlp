@@ -15,6 +15,7 @@ use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
 use neodlp_core::kv::KvPairs;
 use neodlp_core::links::Browser;
 use neodlp_core::logic::media::Media;
+use neodlp_core::preview::player::{Feed, Player, PreviewError};
 use neodlp_core::settings::Settings;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
 use neodlp_core::websocket::WsStatus;
@@ -23,6 +24,7 @@ use std::cell::{Cell, RefCell};
 use std::future::ready;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub struct FakeBackend {
@@ -32,6 +34,13 @@ pub struct FakeBackend {
     pub registering: RefCell<Result<(), String>>,
     pub thumbnail: RefCell<Result<RgbaImage, String>>,
     pub metadata: RefCell<Result<Media, String>>,
+    /// Whether a preview can be opened.
+    pub previewing: RefCell<Result<(), PreviewError>>,
+    /// Of the players so far, to show things with.
+    pub feeds: RefCell<Vec<Arc<Feed>>>,
+    /// What the players were told.
+    pub played: Arc<Mutex<Vec<String>>>,
+    pub hold_preview: RefCell<Option<oneshot::Receiver<()>>>,
     pub starting: RefCell<Result<String, String>>,
     /// What `start_download` was called with.
     pub started: RefCell<Vec<StartParams>>,
@@ -65,6 +74,10 @@ impl FakeBackend {
             registering: RefCell::new(Ok(())),
             thumbnail: RefCell::new(Ok(RgbaImage::new(16, 9))),
             metadata: RefCell::new(Ok(Media::default())),
+            previewing: RefCell::new(Ok(())),
+            feeds: RefCell::default(),
+            played: Arc::default(),
+            hold_preview: RefCell::default(),
             starting: RefCell::new(Ok("id".into())),
             started: RefCell::default(),
             answer: RefCell::new(Ok(())),
@@ -99,6 +112,41 @@ impl FakeBackend {
 
     fn called(&self, call: impl Into<String>) {
         self.calls.borrow_mut().push(call.into());
+    }
+}
+
+struct FakePlayer {
+    feed: Arc<Feed>,
+    told: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakePlayer {
+    fn told(&self, what: String) {
+        self.told.lock().unwrap().push(what);
+    }
+}
+
+impl Player for FakePlayer {
+    fn feed(&self) -> Arc<Feed> {
+        self.feed.clone()
+    }
+
+    fn set_paused(&self, paused: bool) {
+        self.told(format!("paused={paused}"));
+    }
+
+    fn seek(&self, time: f64) {
+        self.told(format!("seek {time}"));
+    }
+
+    fn set_volume(&self, volume: f64) {
+        self.told(format!("volume={volume}"));
+    }
+}
+
+impl Drop for FakePlayer {
+    fn drop(&mut self) {
+        self.told("stopped".into());
     }
 }
 
@@ -244,6 +292,18 @@ impl Backend for FakeBackend {
 
     fn cancel_metadata_fetch(&self) {
         self.called("cancel_metadata_fetch");
+    }
+
+    fn preview(&self, media: &Media, fresh: bool) -> Reply<Result<Box<dyn Player>, PreviewError>> {
+        let id = media.id.clone().unwrap_or_default();
+        self.called(format!("preview {id} fresh={fresh}"));
+        let player = self.previewing.borrow().clone().map(|()| {
+            let feed = Arc::new(Feed::default());
+            self.feeds.borrow_mut().push(feed.clone());
+            let told = self.played.clone();
+            Box::new(FakePlayer { feed, told }) as Box<dyn Player>
+        });
+        after(self.hold_preview.take(), player)
     }
 
     fn start_download(&self, params: StartParams) -> Reply<Result<String, String>> {

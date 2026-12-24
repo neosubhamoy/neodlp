@@ -5,7 +5,7 @@
 //! - The library is never unloaded.
 //! - Before the app ends, every player's thread must have ended ([`stop_all`]), or it crashes.
 
-use super::player::{Feed, Picture, Player};
+use super::player::{Feed, Picture, Player, PreviewError};
 use super::source::Source;
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -223,7 +223,7 @@ pub fn stop_all() -> bool {
 }
 
 /// Starts playing. Problems with the stream itself are reported through the feed.
-pub fn open(source: &Source, proxy: Option<&str>, libraries: &[PathBuf]) -> Result<Box<dyn Player>, String> {
+pub fn open(source: &Source, proxy: Option<&str>, libraries: &[PathBuf]) -> Result<Box<dyn Player>, PreviewError> {
     let mut lists = Vec::new();
     for (name, value) in &source.headers {
         lists.push(("http-header-fields", format!("{name}: {value}")));
@@ -241,8 +241,8 @@ fn start(
     options: Vec<(&'static str, String)>,
     lists: Vec<(&'static str, String)>,
     libraries: &[PathBuf],
-) -> Result<Box<dyn Player>, String> {
-    let mpv = Mpv::load(libraries)?;
+) -> Result<Box<dyn Player>, PreviewError> {
+    let mpv = Mpv::load(libraries).map_err(PreviewError::NoLibrary)?;
     let feed = Arc::new(Feed::default());
     feed.update(|status| status.loading = true);
     let (messages, inbox) = channel();
