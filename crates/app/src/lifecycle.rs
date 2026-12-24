@@ -448,6 +448,7 @@ mod tests {
     ) -> AppState {
         let app = cx.update(|cx| {
             let app = AppState::install(backend.clone(), environment, cx);
+            crate::theme::install(cx);
             start(hidden, cx);
             app
         });

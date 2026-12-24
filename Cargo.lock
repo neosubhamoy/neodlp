@@ -3579,6 +3579,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-icons"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f2521e4b895bd324b82a4dba9bc3b5802a6413c7d93ef2381fd3816669c639c"
+dependencies = [
+ "gpui",
+]
+
+[[package]]
 name = "gpui-kit"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3997,6 +4006,17 @@ dependencies = [
  "log",
  "rustc-hash 2.1.5",
  "which",
+]
+
+[[package]]
+name = "gpuicn"
+version = "0.16.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d3abe94b11675502945daaf667295087577bd93080c86bf511914546e5ba6bc"
+dependencies = [
+ "gpui-icons",
+ "gpui-kit",
+ "web-time",
 ]
 
 [[package]]
@@ -5654,8 +5674,10 @@ version = "0.4.5"
 dependencies = [
  "fix-path-env",
  "futures",
+ "gpui-icons",
  "gpui-kit",
  "gpui_platform",
+ "gpuicn",
  "interprocess",
  "ksni",
  "log",

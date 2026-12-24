@@ -17,7 +17,9 @@ path = "src/main.rs"
 
 [dependencies]
 neodlp-core = { path = "../core" }
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
+gpui-icons = "=0.11.0"
+gpuicn = "=0.16.3"
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 fix-path-env = { git = "https://github.com/tauri-apps/fix-path-env-rs" }
 futures = "0.3"
@@ -41,6 +43,7 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["test-support"] }
+gpuicn = { version = "=0.16.3", features = ["test-support"] }
 
 # Tested everywhere, used on Windows and macOS.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

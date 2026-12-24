@@ -1,5 +1,6 @@
-//! Files built into the executable.
+//! Files built into the executable, and the Lucide icons.
 
+use gpui_icons::LucideAssetSource;
 use gpui_kit::{AssetSource, SharedString};
 use std::borrow::Cow;
 
@@ -28,10 +29,10 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        Ok(FILES
-            .iter()
-            .find(|(name, _)| *name == path)
-            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+        match FILES.iter().find(|(name, _)| *name == path) {
+            Some((_, bytes)) => Ok(Some(Cow::Borrowed(*bytes))),
+            None => LucideAssetSource.load(path),
+        }
     }
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
@@ -56,7 +57,9 @@ mod tests {
                 .unwrap()
                 .starts_with(b"<svg")
         );
-        assert!(Assets.load("icons/nope.svg").unwrap().is_none());
+        // The components' own icons.
+        let lucide = Assets.load(gpui_icons::LucideIcon::X.asset_path()).unwrap();
+        assert!(lucide.unwrap().starts_with(b"<svg"));
         assert_eq!(Assets.list("icons/").unwrap().len(), FILES.len());
     }
 }

@@ -9,7 +9,7 @@ use neodlp_app::lifecycle::{self, DesktopRequest};
 use neodlp_app::services::single_instance::{self, Launch};
 use neodlp_app::services::tray::Tray;
 use neodlp_app::state::{AppState, Environment};
-use neodlp_app::{bridge, window};
+use neodlp_app::{bridge, theme, window};
 use neodlp_core::app::{Core, CorePaths, open_database};
 use neodlp_core::events::EventReceiver;
 use neodlp_core::logs;
@@ -43,7 +43,10 @@ fn main() {
         Ok(backend) => backend,
         Err(e) => {
             log::error!("NeoDLP can't start: {e}");
-            app.run(move |cx| window::show_startup_error(e, cx));
+            app.run(move |cx| {
+                theme::init(cx);
+                window::show_startup_error(e, cx);
+            });
             return;
         }
     };
@@ -61,6 +64,7 @@ fn main() {
             version: env!("CARGO_PKG_VERSION"),
         };
         AppState::install(Rc::new(backend), environment, cx);
+        theme::install(cx);
         bridge::listen(events, cx).detach();
         lifecycle::listen_to_desktop(desktop, cx).detach();
         match Tray::new(requests, flatpak) {

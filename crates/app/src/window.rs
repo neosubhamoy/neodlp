@@ -2,15 +2,14 @@
 
 use crate::lifecycle;
 use crate::state::{AppState, Page};
-use crate::theme::Palette;
+use crate::ui::theme::{UiTheme, follow_system};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, CursorStyle, Decorations, Div, Entity, FontWeight, Hsla, MouseButton, Pixels,
-    ResizeEdge, SharedString, Subscription, TestSupportExt as _, Tiling, TitlebarOptions, Window,
-    WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, px, size, svg,
+    App, Context, CursorStyle, Decorations, Div, Entity, FontWeight, MouseButton, Pixels,
+    ResizeEdge, Rgba, SharedString, Subscription, TestSupportExt as _, Tiling, TitlebarOptions,
+    Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, px, size, svg,
 };
 use neodlp_core::paths::{APP_ID, APP_NAME};
-use neodlp_core::settings::Theme;
 
 /// The title bar is ours except on macOS.
 const OWN_TITLE_BAR: bool = !cfg!(target_os = "macos");
@@ -54,7 +53,10 @@ pub fn show_startup_error(error: String, cx: &mut App) {
         ..Default::default()
     };
     cx.on_window_closed(|cx, _| cx.quit()).detach();
-    let opening = cx.open_window(options, |_, cx| cx.new(|_| StartupError(error.into())));
+    let opening = cx.open_window(options, |window, cx| {
+        follow_system(window, cx).detach();
+        cx.new(|_| StartupError(error.into()))
+    });
     cx.spawn(async move |cx| {
         if let Err(e) = opening.await {
             log::error!("Could not open the window: {e:#}");
@@ -67,16 +69,16 @@ pub fn show_startup_error(error: String, cx: &mut App) {
 struct StartupError(SharedString);
 
 impl Render for StartupError {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::new(Theme::System, window.appearance());
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = UiTheme::read(cx).clone();
         div()
             .size_full()
             .flex()
             .flex_col()
             .gap_2()
             .p_6()
-            .bg(palette.background)
-            .text_color(palette.foreground)
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -104,7 +106,7 @@ impl MainWindow {
             let subscriptions = vec![
                 cx.observe(&app.page, |_, _, cx| cx.notify()),
                 cx.observe(&app.settings, |_, _, cx| cx.notify()),
-                cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+                follow_system(window, cx),
             ];
             Self {
                 app,
@@ -116,7 +118,7 @@ impl MainWindow {
 
     fn title_bar(
         &self,
-        palette: &Palette,
+        theme: &UiTheme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -132,7 +134,7 @@ impl MainWindow {
             .h(px(41.))
             .items_center()
             .border_b_1()
-            .border_color(palette.border)
+            .border_color(theme.colors.border)
             .child(
                 div()
                     .id("titlebar")
@@ -143,7 +145,7 @@ impl MainWindow {
                     .justify_center()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.primary)
+                    .text_color(theme.colors.primary)
                     .window_control_area(WindowControlArea::Drag)
                     .when(cfg!(target_os = "linux"), |bar| {
                         bar.on_mouse_down(
@@ -175,8 +177,8 @@ impl MainWindow {
                 "Minimize",
                 "icons/minimize.svg",
                 WindowControlArea::Min,
-                palette.muted,
-                palette,
+                theme.colors.muted,
+                theme,
                 |window, _| window.minimize_window(),
             ))
             .child(control(
@@ -184,8 +186,8 @@ impl MainWindow {
                 zoom_label,
                 zoom_icon,
                 WindowControlArea::Max,
-                palette.muted,
-                palette,
+                theme.colors.muted,
+                theme,
                 |window, _| window.zoom_window(),
             ))
             .child(control(
@@ -193,8 +195,8 @@ impl MainWindow {
                 "Close",
                 "icons/close.svg",
                 WindowControlArea::Close,
-                palette.destructive,
-                palette,
+                theme.colors.destructive,
+                theme,
                 |window, cx| {
                     lifecycle::before_closing(window, cx);
                     window.remove_window();
@@ -208,8 +210,8 @@ fn control(
     label: &'static str,
     icon: &'static str,
     area: WindowControlArea,
-    hover: Hsla,
-    palette: &Palette,
+    hover: Rgba,
+    theme: &UiTheme,
     action: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -226,7 +228,12 @@ fn control(
         .when(!cfg!(windows), |button| {
             button.on_click(move |_, window, cx| action(window, cx))
         })
-        .child(svg().path(icon).size_4().text_color(palette.foreground))
+        .child(
+            svg()
+                .path(icon)
+                .size_4()
+                .text_color(theme.colors.foreground),
+        )
 }
 
 /// The invisible strips along the edges that resize a window without a system frame. `tiling`
@@ -314,7 +321,7 @@ fn resize_edges(tiling: Tiling) -> Vec<Div> {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::new(self.app.settings.read(cx).values.theme, window.appearance());
+        let theme = UiTheme::read(cx).clone();
         let decorations = window.window_decorations();
         // Some Linux window managers insist on drawing the frame; a second title bar would be silly.
         let own_title_bar = OWN_TITLE_BAR
@@ -329,10 +336,11 @@ impl Render for MainWindow {
             .flex()
             .flex_col()
             .size_full()
-            .bg(palette.background)
-            .text_color(palette.foreground)
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
+            .font_family(theme.fonts.body.clone())
             .when(own_title_bar, |frame| {
-                frame.child(self.title_bar(&palette, window, cx))
+                frame.child(self.title_bar(&theme, window, cx))
             })
             // The pages arrive with the design system.
             .child(
