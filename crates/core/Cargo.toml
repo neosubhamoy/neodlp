@@ -16,6 +16,7 @@ directories = "6.0"
 futures-util = "0.3"
 tokio-tungstenite = "*"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+libloading = "0.8"
 log = { version = "0.4", features = ["std"] }
 open = "5.4"
 regex = "1"

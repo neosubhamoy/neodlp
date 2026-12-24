@@ -54,6 +54,23 @@ pub struct Format {
     pub tbr: Option<f64>,
     #[serde(deserialize_with = "lenient")]
     pub fps: Option<f64>,
+    /// Where the stream itself is, for a limited time.
+    #[serde(deserialize_with = "lenient")]
+    pub url: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    pub protocol: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    pub http_headers: IndexMap<String, String>,
+    #[serde(deserialize_with = "lenient")]
+    pub width: Option<f64>,
+    #[serde(deserialize_with = "lenient")]
+    pub height: Option<f64>,
+    /// Higher for the original language than for dubbed ones.
+    #[serde(deserialize_with = "lenient")]
+    pub language_preference: Option<f64>,
+    /// `true`, or "maybe".
+    #[serde(deserialize_with = "lenient")]
+    pub has_drm: Value,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

@@ -5701,6 +5701,7 @@ dependencies = [
  "image",
  "indexmap 2.15.0",
  "libc",
+ "libloading 0.8.9",
  "log",
  "open",
  "regex",

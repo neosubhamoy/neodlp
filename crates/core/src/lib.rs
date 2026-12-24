@@ -14,6 +14,7 @@ pub mod logic;
 pub mod logs;
 pub mod migrations;
 pub mod paths;
+pub mod preview;
 pub mod settings;
 pub mod sidecar;
 pub mod stored;

@@ -8,8 +8,10 @@ use crate::events::{channel, EventReceiver, EventSender};
 use crate::extension::Extension;
 use crate::kv::{self, KvPairs};
 use crate::migrations::migrate;
-use crate::settings::{self, Settings};
-use crate::sidecar::Launcher;
+use crate::logic::media::Media;
+use crate::settings::{self, DownloadSettings, Settings};
+use crate::sidecar::{mpv_libraries, Launcher};
+use crate::preview::{self, player::Player, source::Source};
 use crate::stored::Store;
 use crate::tools::pot::PotServer;
 use crate::tools::register::{copy_files, linux_files, linux_resource_dir, macos_files};
@@ -17,6 +19,8 @@ use crate::tools::ytdlp::{Platform, UpdaterConfig, YtDlp};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct CorePaths {
@@ -66,6 +70,9 @@ pub struct Core {
     pub kv: Store<KvPairs>,
     resource_dir: PathBuf,
     home_dir: PathBuf,
+    mpv: Vec<PathBuf>,
+    /// No preview may start any more.
+    closing: Arc<AtomicBool>,
     flatpak: bool,
 }
 
@@ -80,6 +87,7 @@ impl Core {
             exe_dir: launcher.exe_dir().to_path_buf(),
             data_dir: launcher.data_dir().to_path_buf(),
         };
+        let mpv = mpv_libraries(launcher.exe_dir());
         let runner = SidecarRunner::new(launcher);
         let settings = settings::store(pool.clone());
         let kv = kv::store(pool.clone());
@@ -99,6 +107,8 @@ impl Core {
             kv,
             resource_dir: paths.resource_dir,
             home_dir: paths.home_dir,
+            mpv,
+            closing: Arc::default(),
             flatpak,
         };
         (core, receiver)
@@ -131,9 +141,42 @@ impl Core {
         extension.map(|_| ())
     }
 
+    /// Plays a video that a search has found. `fresh` asks yt-dlp for its streams again, which
+    /// also happens if they have expired.
+    pub async fn preview(&self, media: Media, fresh: bool) -> Result<Box<dyn Player>, String> {
+        let settings = self.repo.load_settings().await.map_err(|e| e.to_string())?;
+        let proxy = preview_proxy(&settings)?;
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let source = match Source::find(&media, now).filter(|_| !fresh) {
+            Some(source) => source,
+            None => {
+                let url = media.webpage_url.or(media.original_url).ok_or("The video has no address")?;
+                let json = self.downloads.fetch_streams(&url).await?;
+                Source::find(&Media::from_json(&json), now).ok_or("There is no stream to play")?
+            }
+        };
+        let (libraries, closing) = (self.mpv.clone(), self.closing.clone());
+        let open = move || {
+            if closing.load(Ordering::SeqCst) {
+                return Err("The app is closing".into());
+            }
+            preview::open(&source, proxy.as_deref(), &libraries)
+        };
+        tokio::task::spawn_blocking(open)
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
     /// Pauses every download and ends the helper processes, which would outlive the app.
     pub async fn shutdown(&self) {
-        self.downloads.shutdown().await;
+        self.closing.store(true, Ordering::SeqCst);
+        // The app crashes on its way out if mpv is still running, or was a moment ago.
+        let previews = async {
+            if let Ok(true) = tokio::task::spawn_blocking(preview::stop_all).await {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        };
+        tokio::join!(self.downloads.shutdown(), previews);
         self.pot.shutdown();
     }
 
@@ -160,6 +203,19 @@ impl Core {
     }
 }
 
+/// Streams are only sent to the address that asked for them, and nobody who uses a proxy wants to be
+/// seen without it. So without a way through it there is no preview.
+fn preview_proxy(settings: &DownloadSettings) -> Result<Option<String>, String> {
+    let proxy = &settings.proxy_url;
+    if !settings.use_proxy || proxy.is_empty() {
+        Ok(None)
+    } else if proxy.starts_with("http://") {
+        Ok(Some(proxy.clone()))
+    } else {
+        Err("Previews only work with HTTP proxies".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +234,70 @@ mod tests {
         };
         let pool = open_database(&paths.config_dir).await.unwrap();
         Core::new(paths, Launcher::new(dir.join("bin"), dir.join("data"), flatpak), pool)
+    }
+
+    #[tokio::test]
+    async fn no_preview_starts_once_the_app_is_closing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _events) = core(dir.path(), false).await;
+        core.shutdown().await;
+        let media = Media::from_json(&serde_json::json!({
+            "_type": "video",
+            "formats": [{
+                "url": "http://127.0.0.1:9/v", "protocol": "http", "height": 360, "vcodec": "avc1", "acodec": "mp4a",
+            }],
+        }));
+        assert_eq!(core.preview(media, false).await.err().unwrap(), "The app is closing");
+    }
+
+    /// Needs the network, `npm run download` and mpv's library.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_a_youtube_video_is_played() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bin")).unwrap();
+        for name in ["yt-dlp", "deno"] {
+            let program = crate::sidecar::testing::bundled(name).canonicalize().unwrap();
+            std::os::unix::fs::symlink(program, dir.path().join("bin").join(name)).unwrap();
+        }
+        let (core, _events) = core(dir.path(), false).await;
+        let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+        let media = Media { webpage_url: Some(url.into()), ..Default::default() };
+        let player = core.preview(media, true).await.unwrap();
+        player.set_volume(0.);
+        let feed = player.feed();
+        let mut pictures = 0;
+        let watch = async {
+            loop {
+                let (picture, status) = feed.next().await;
+                assert_eq!(status.error, None);
+                pictures += usize::from(picture.is_some());
+                if status.time > 12. && !status.loading {
+                    return status;
+                }
+                if status.time > 2. && status.time < 10. {
+                    player.seek(12.);
+                }
+            }
+        };
+        let status = tokio::time::timeout(Duration::from_secs(40), watch).await.unwrap();
+        println!("{pictures} pictures, {status:?}");
+        assert!(pictures > 10 && (18. ..21.).contains(&status.duration));
+        core.shutdown().await;
+    }
+
+    #[test]
+    fn a_preview_never_goes_around_the_proxy() {
+        let proxy = |on, url: &str| {
+            let settings = DownloadSettings { use_proxy: on, proxy_url: url.into(), ..Default::default() };
+            preview_proxy(&settings)
+        };
+        assert_eq!(proxy(false, "http://p:1"), Ok(None));
+        assert_eq!(proxy(true, ""), Ok(None), "yt-dlp doesn't use one either");
+        assert_eq!(proxy(true, "http://p:1"), Ok(Some("http://p:1".into())));
+        assert!(proxy(true, "socks5://p:1").is_err(), "mpv doesn't know these");
+        assert!(proxy(true, "https://p:1").is_err());
     }
 
     #[tokio::test]

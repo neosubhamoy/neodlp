@@ -35,6 +35,23 @@ pub fn flatpak_binary(data_dir: &Path, name: &str) -> PathBuf {
     data_dir.join(name).join(name)
 }
 
+/// Where mpv's library may be, best first. Only a name means the system's own library folders.
+pub fn mpv_libraries(exe_dir: &Path) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        vec![exe_dir.join("libmpv-2.dll")]
+    } else if cfg!(target_os = "macos") {
+        let name = "libmpv.2.dylib";
+        vec![
+            exe_dir.join("../Frameworks").join(name),
+            Path::new("/opt/homebrew/lib").join(name),
+            Path::new("/usr/local/lib").join(name),
+        ]
+    } else {
+        // The older one is what Ubuntu 22.04 has.
+        vec!["libmpv.so.2".into(), "libmpv.so.1".into()]
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Launcher {
     exe_dir: PathBuf,

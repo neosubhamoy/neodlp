@@ -227,7 +227,8 @@ impl<R: Runner, E: Events> Inner<R, E> {
     }
 
     /// Runs yt-dlp and returns the JSON object it prints on stdout.
-    async fn fetch_json(&self, args: Vec<String>, url: &str) -> Result<Value, String> {
+    /// `search` makes it the one that [`Manager::cancel_metadata_fetch`] ends.
+    async fn fetch_json(&self, args: Vec<String>, url: &str, search: bool) -> Result<Value, String> {
         self.events.log(
             LogLevel::Info,
             APP,
@@ -239,7 +240,9 @@ impl<R: Runner, E: Events> Inner<R, E> {
             msg
         })?;
         let pid = spawned.pid;
-        *self.search_pid.lock().unwrap() = Some(pid);
+        if search {
+            *self.search_pid.lock().unwrap() = Some(pid);
+        }
 
         let mut json: Option<String> = None;
         while let Some(line) = spawned.lines.recv().await {
@@ -399,7 +402,19 @@ impl<R: Runner, E: Events> Manager<R, E> {
             },
             &self.inner.args_context(),
         );
-        self.inner.fetch_json(args, &p.url).await
+        self.inner.fetch_json(args, &p.url, true).await
+    }
+
+    /// Asks again where the streams of one video are, as they only stay there for some hours.
+    pub async fn fetch_streams(&self, url: &str) -> Result<Value, String> {
+        let mut settings = self.inner.repo.load_settings().await.map_err(db_err)?;
+        // Someone is waiting to see it.
+        settings.use_search_delay = false;
+        settings.strict_downloadablity_check = false;
+        settings.prefer_video_over_playlist = true;
+        let request = MetadataRequest { url: url.into(), ..Default::default() };
+        let args = build_metadata_args(&settings, &request, &self.inner.args_context());
+        self.inner.fetch_json(args, url, false).await
     }
 
     /// Every stored download, newest first.
@@ -606,7 +621,7 @@ impl<R: Runner, E: Events> Manager<R, E> {
             },
             &ctx,
         );
-        let json = inner.fetch_json(metadata_args, &p.url).await?;
+        let json = inner.fetch_json(metadata_args, &p.url, true).await?;
         let meta = VideoMeta::from_json(&json, is_playlist)
             .ok_or_else(|| "yt-dlp returned unexpected video metadata".to_string())?;
 
@@ -1400,6 +1415,30 @@ mod tests {
         h.runner.say(pid, "[download] D.mp4 has already been downloaded");
         h.runner.finish(pid, true);
         wait_status(&h, &id, "completed").await;
+    }
+
+    /// Someone is waiting for it, and it is not the search that can be cancelled.
+    #[tokio::test]
+    async fn streams_are_fetched_without_delays_and_checks() {
+        let h = harness(2).await;
+        for (key, value) in [
+            ("use_search_delay", json!(true)),
+            ("strict_downloadablity_check", json!(true)),
+            ("prefer_video_over_playlist", json!(false)),
+            ("use_proxy", json!(true)),
+            ("proxy_url", json!("http://proxy")),
+        ] {
+            set_setting(&h.repo, key, value).await;
+        }
+        h.runner.add_metadata("https://x/v", video_json("v1", "V"));
+        *h.manager.inner.search_pid.lock().unwrap() = Some(7);
+        let json = h.manager.fetch_streams("https://x/v").await.unwrap();
+        assert_eq!(json["id"], "v1");
+        let args = h.runner.0.lock().unwrap().spawned[0].1.clone();
+        assert!(arg_pair(&args, "--proxy", "http://proxy"), "{args:?}");
+        assert!(args.contains(&"--no-playlist".to_string()));
+        assert!(!args.iter().any(|arg| arg.contains("sleep") || arg.contains("check")), "{args:?}");
+        assert_eq!(*h.manager.inner.search_pid.lock().unwrap(), Some(7), "the search goes on");
     }
 
     #[tokio::test]
