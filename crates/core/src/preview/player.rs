@@ -49,6 +49,8 @@ pub trait Player: Send {
     fn seek(&self, time: f64);
     /// From 0 to 1.
     fn set_volume(&self, volume: f64);
+    /// How large the pictures are from now on, in pixels. The video is fitted in.
+    fn set_size(&self, width: u32, height: u32);
 }
 
 #[derive(Default)]

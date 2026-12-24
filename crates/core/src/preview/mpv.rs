@@ -6,7 +6,7 @@
 //! - Before the app ends, every player's thread must have ended ([`Previews::close`]), or it crashes.
 
 use super::player::{Feed, Picture, Player, PreviewError};
-use super::source::Source;
+use super::source::{Cookie, Source};
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::PathBuf;
@@ -15,9 +15,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-/// The size of the pictures. Videos of another shape get black bars.
-const WIDTH: u32 = 854;
-const HEIGHT: u32 = 480;
+/// Until the window says how large the player is.
+const FIRST_SIZE: (u32, u32) = (854, 480);
 
 type Handle = *mut c_void;
 type Callback = unsafe extern "C" fn(*mut c_void);
@@ -61,6 +60,7 @@ const EVENT_NONE: c_int = 0;
 const EVENT_SHUTDOWN: c_int = 1;
 const EVENT_LOG: c_int = 2;
 const EVENT_END_FILE: c_int = 7;
+const EVENT_PLAYBACK_RESTART: c_int = 21;
 const EVENT_PROPERTY: c_int = 22;
 const END_FILE_ERROR: c_int = 4;
 const FORMAT_FLAG: c_int = 3;
@@ -164,6 +164,7 @@ enum Message {
     /// mpv has an event or a picture.
     Wake,
     Command(Vec<String>),
+    Size(u32, u32),
     Stop,
 }
 
@@ -196,6 +197,10 @@ impl Player for MpvPlayer {
     fn set_volume(&self, volume: f64) {
         self.command(&["set", "volume", &(volume.clamp(0., 1.) * 100.).to_string()]);
     }
+
+    fn set_size(&self, width: u32, height: u32) {
+        let _ = self.messages.send(Message::Size(width.max(1), height.max(1)));
+    }
 }
 
 impl Drop for MpvPlayer {
@@ -223,23 +228,16 @@ impl Previews {
 
     /// Starts playing. Problems with the stream itself are reported through the feed.
     pub fn open(&self, source: &Source, proxy: Option<&str>) -> Result<Box<dyn Player>, PreviewError> {
-        let mut lists = Vec::new();
-        for (name, value) in &source.headers {
-            lists.push(("http-header-fields", format!("{name}: {value}")));
-        }
-        if let Some(audio) = &source.audio {
-            lists.push(("audio-files", audio.clone()));
-        }
-        let options = proxy.map(|proxy| ("http-proxy", proxy.to_owned()));
-        self.start(source.video.clone(), options.into_iter().collect(), lists)
+        let (url, options, lists) = arguments(source, proxy);
+        self.start(url, options, lists)
     }
 
     /// `lists` are options with several values, each given as it is.
     fn start(
         &self,
         url: String,
-        options: Vec<(&'static str, String)>,
-        lists: Vec<(&'static str, String)>,
+        options: Options,
+        lists: Options,
     ) -> Result<Box<dyn Player>, PreviewError> {
         let mut running = self.running.lock().unwrap();
         let running = running.as_mut().ok_or_else(|| "The app is closing".to_string())?;
@@ -281,6 +279,69 @@ impl Previews {
         }
         any
     }
+}
+
+/// mpv leaves the fourth byte of every pixel undefined. Four pixels at a time, as this would slow
+/// down large videos in builds without optimization.
+fn make_opaque(pixels: &mut [u8]) {
+    const OPAQUE: u128 = u128::from_ne_bytes([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
+    // Safety: every value is valid for both types.
+    let (start, middle, end) = unsafe { pixels.align_to_mut::<u128>() };
+    let whole = start.len() % 4 == 0;
+    if whole {
+        for four in middle {
+            *four |= OPAQUE;
+        }
+        for pixel in start.chunks_exact_mut(4).chain(end.chunks_exact_mut(4)) {
+            pixel[3] = 255;
+        }
+    } else {
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+    }
+}
+
+type Options = Vec<(&'static str, String)>;
+
+/// The address, the options and the options that are lists.
+fn arguments(source: &Source, proxy: Option<&str>) -> (String, Options, Options) {
+    let mut options = Vec::new();
+    let mut lists = Vec::new();
+    if let Some(proxy) = proxy {
+        options.push(("http-proxy", proxy.to_owned()));
+    }
+    for (name, value) in &source.headers {
+        lists.push(("http-header-fields", format!("{name}: {value}")));
+    }
+    if let Some(audio) = &source.audio {
+        lists.push(("audio-files", audio.clone()));
+    }
+    if !source.cookies.is_empty() {
+        lists.push(("stream-lavf-o", format!("cookies={}", set_cookie_lines(&source.cookies))));
+        options.push(("cookies-file", format!("memory://{}", cookie_file(&source.cookies))));
+    }
+    (source.url.clone(), options, lists)
+}
+
+/// For mpv versions that load everything with FFmpeg.
+fn set_cookie_lines(cookies: &[Cookie]) -> String {
+    let line = |cookie: &Cookie| {
+        let Cookie { name, value, domain, path, secure } = cookie;
+        format!("{name}={value}; path={path}; domain={domain};{}", if *secure { " secure;" } else { "" })
+    };
+    cookies.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// The format of cookies.txt, for mpv versions that use curl.
+fn cookie_file(cookies: &[Cookie]) -> String {
+    let flag = |on| if on { "TRUE" } else { "FALSE" };
+    let line = |cookie: &Cookie| {
+        let Cookie { name, value, domain, path, secure } = cookie;
+        format!("{domain}\t{}\t{path}\t{}\t0\t{name}\t{value}\n", flag(domain.starts_with('.')), flag(*secure))
+    };
+    let lines: String = cookies.iter().map(line).collect();
+    format!("# Netscape HTTP Cookie File\n{lines}")
 }
 
 /// Safety: `context` is the `Sender` of a [`Session`], which outlives mpv's use of it.
@@ -353,18 +414,22 @@ impl Session {
             ("vo", "libmpv"),
             // The address comes from yt-dlp already.
             ("ytdl", "no"),
-            // It would only save little for such small videos, and graphics drivers can crash.
-            ("hwdec", "no"),
+            // For large videos. Only what is known to work, and software for the rest.
+            ("hwdec", "auto-copy-safe"),
             ("keep-open", "yes"),
             ("audio-client-name", "NeoDLP"),
             ("audio-fallback-to-null", "yes"),
-            ("demuxer-max-bytes", "32MiB"),
+            ("demuxer-max-bytes", "64MiB"),
             ("demuxer-max-back-bytes", "16MiB"),
             ("network-timeout", "20"),
             ("sub", "no"),
         ];
         for (name, value) in fixed {
             self.set(name, value)?;
+        }
+        // Older versions can't read a cookie file from memory, and would then ignore the list.
+        if self.set("curl-enabled", "yes").is_ok() {
+            self.set("cookies", "yes")?;
         }
         for (name, value) in options {
             self.set(name, value)?;
@@ -404,7 +469,9 @@ impl Session {
     fn play(&mut self, inbox: &Receiver<Message>, feed: &Feed) -> Result<(), String> {
         // What keeps it from playing right now.
         let mut waiting = Waiting { opening: true, ..Default::default() };
+        let mut size = FIRST_SIZE;
         while let Ok(first) = inbox.recv() {
+            let old_size = size;
             // mpv wakes up more often than there is something to do.
             for message in std::iter::once(first).chain(inbox.try_iter()) {
                 match message {
@@ -415,6 +482,7 @@ impl Session {
                             log::warn!("The preview could not {e}");
                         }
                     }
+                    Message::Size(width, height) => size = (width, height),
                     Message::Stop => return Ok(()),
                 }
             }
@@ -422,8 +490,11 @@ impl Session {
                 return Ok(());
             }
             // Safety: the renderer is valid.
-            if unsafe { (self.mpv.render_context_update)(self.renderer) } & UPDATE_FRAME != 0 {
-                feed.show(self.draw()?);
+            let new = unsafe { (self.mpv.render_context_update)(self.renderer) } & UPDATE_FRAME != 0;
+            waiting.pictures |= new;
+            // A paused video needs the same picture in the new size.
+            if new || (waiting.pictures && size != old_size) {
+                feed.show(self.draw(size)?);
                 waiting.opening = false;
             }
             feed.update(|status| status.loading = waiting.any());
@@ -451,6 +522,8 @@ impl Session {
                             return Err(self.mpv.describe(end.error));
                         }
                     }
+                    // Without pictures, this is when it can be heard.
+                    EVENT_PLAYBACK_RESTART => waiting.opening = false,
                     EVENT_PROPERTY => {
                         let property = &*event.data.cast::<EventProperty>();
                         let name = string(property.name);
@@ -483,10 +556,10 @@ impl Session {
         }
     }
 
-    fn draw(&self) -> Result<Picture, String> {
-        let mut pixels = vec![0; (WIDTH * HEIGHT * 4) as usize];
-        let mut size = [WIDTH as c_int, HEIGHT as c_int];
-        let mut stride = WIDTH as usize * 4;
+    fn draw(&self, (width, height): (u32, u32)) -> Result<Picture, String> {
+        let mut pixels = vec![0; width as usize * height as usize * 4];
+        let mut size = [width as c_int, height as c_int];
+        let mut stride = width as usize * 4;
         let mut params = [
             RenderParam { kind: PARAM_SIZE, data: size.as_mut_ptr().cast() },
             RenderParam { kind: PARAM_FORMAT, data: c"bgr0".as_ptr() as *mut c_void },
@@ -494,20 +567,19 @@ impl Session {
             RenderParam { kind: PARAM_PIXELS, data: pixels.as_mut_ptr().cast() },
             RenderParam { kind: PARAM_END, data: ptr::null_mut() },
         ];
-        // Safety: the buffer has room for `HEIGHT` lines of `stride` bytes.
+        // Safety: the buffer has room for `height` lines of `stride` bytes.
         let code = unsafe { (self.mpv.render_context_render)(self.renderer, params.as_mut_ptr()) };
         self.mpv.check(code, "mpv can't draw")?;
-        // mpv leaves the fourth byte undefined.
-        for pixel in pixels.chunks_exact_mut(4) {
-            pixel[3] = 255;
-        }
-        Ok(Picture { width: WIDTH, height: HEIGHT, pixels })
+        make_opaque(&mut pixels);
+        Ok(Picture { width, height, pixels })
     }
 }
 
 #[derive(Default)]
 struct Waiting {
     opening: bool,
+    /// There has been one.
+    pictures: bool,
     for_data: bool,
     seeking: bool,
 }
@@ -529,6 +601,16 @@ mod tests {
     use crate::sidecar::mpv_libraries;
     use std::path::Path;
     use std::time::Duration;
+
+    #[test]
+    fn only_the_fourth_bytes_are_made_opaque() {
+        for (from, pixels) in (0..20).flat_map(|from| [0, 1, 3, 4, 9].map(|pixels| (from, pixels))) {
+            let mut bytes = vec![7; from + pixels * 4];
+            make_opaque(&mut bytes[from..]);
+            assert!(bytes[..from].iter().all(|byte| *byte == 7));
+            assert!(bytes[from..].chunks(4).all(|pixel| pixel == [7, 7, 7, 255]), "{from} {pixels}");
+        }
+    }
 
     #[test]
     fn a_missing_library_is_an_error() {
@@ -576,6 +658,9 @@ mod tests {
         wait(&*player, "it pauses", |_, status| status.paused).await;
         player.seek(30.);
         wait(&*player, "it seeks while paused", |_, status| status.time >= 29.9 && !status.loading).await;
+        let sized = |width| move |picture: &Option<Picture>, _: &Status| picture.as_ref().is_some_and(|p| p.width == width);
+        player.set_size(1920, 1080);
+        wait(&*player, "it is drawn larger while paused", sized(1920)).await;
         player.set_paused(false);
         wait(&*player, "it goes on", |_, status| status.time > 30.2 && !status.paused).await;
         assert!(previews.close(), "it was still playing");
@@ -595,9 +680,83 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn e2e_a_broken_stream_is_reported() {
-        let source = Source { video: "http://127.0.0.1:9/x,y:z".into(), audio: None, headers: vec![("A".into(), "b, c: d".into())] };
+        let source = Source { url: "http://127.0.0.1:9/x,y:z".into(), audio: None, headers: vec![], cookies: vec![] };
         let player = previews().open(&source, None).unwrap();
         wait(&*player, "an error", |_, status| status.error.is_some() && !status.loading).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_sound_alone_is_played() {
+        let options = vec![("ao", "null".into())];
+        let player = previews().start("av://lavfi:sine=duration=20".into(), options, vec![]).unwrap();
+        wait(&*player, "it plays", |picture, status| {
+            assert!(picture.is_none());
+            status.time > 0.3 && !status.loading
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_headers_and_cookies_reach_the_site() {
+        // As in versions with and without curl.
+        for curl in ["yes", "no"] {
+            headers_and_cookies(curl).await;
+        }
+    }
+
+    async fn headers_and_cookies(curl: &str) {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let source = Source {
+            url: format!("http://127.0.0.1:{port}/v.mp4"),
+            audio: None,
+            headers: vec![("X-One".into(), "b, c: d".into()), ("User-Agent".into(), "Test/1".into())],
+            cookies: [("a", "1", "127.0.0.1"), ("b", "2,3", "127.0.0.1"), ("c", "4", ".x.com")]
+                .map(|(name, value, domain)| Cookie {
+                    name: name.into(),
+                    value: value.into(),
+                    domain: domain.into(),
+                    path: "/".into(),
+                    secure: false,
+                })
+                .into(),
+        };
+        let (url, mut options, lists) = arguments(&source, None);
+        options.push(("curl-enabled", curl.into()));
+        let _player = previews().start(url, options, lists).unwrap();
+        let mut request = vec![0; 4096];
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let length = socket.read(&mut request).await.unwrap();
+        let request = String::from_utf8_lossy(&request[..length]).into_owned();
+        println!("{request}");
+        assert!(request.contains("X-One: b, c: d\r\n") && request.contains("User-Agent: Test/1\r\n"));
+        assert!(request.contains("a=1") && request.contains("b=2,3"));
+        assert!(!request.contains("c=4"), "it belongs to another site");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_nothing_goes_around_the_proxy() {
+        use tokio::io::AsyncReadExt;
+        for (url, expected) in [("http://x.invalid/v.mp4", "GET http://x.invalid"), ("https://x.invalid/v.m3u8", "CONNECT x.invalid:443 ")] {
+            for curl in ["yes", "no"] {
+                let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = format!("http://{}", proxy.local_addr().unwrap());
+                let source = Source { url: url.into(), audio: None, headers: vec![], cookies: vec![] };
+                let (url, mut options, lists) = arguments(&source, Some(&address));
+                options.push(("curl-enabled", curl.into()));
+                let _player = previews().start(url, options, lists).unwrap();
+                let accepted = tokio::time::timeout(Duration::from_secs(5), proxy.accept()).await;
+                let (mut socket, _) = accepted.expect("the proxy isn't used").unwrap();
+                let mut request = vec![0; 1024];
+                let length = socket.read(&mut request).await.unwrap();
+                let request = String::from_utf8_lossy(&request[..length]).into_owned();
+                assert!(request.starts_with(expected), "curl={curl}: {request}");
+            }
+        }
     }
 
     #[tokio::test]

@@ -65,9 +65,9 @@ pub struct Format {
     pub width: Option<f64>,
     #[serde(deserialize_with = "lenient")]
     pub height: Option<f64>,
-    /// Higher for the original language than for dubbed ones.
+    /// Like in `Set-Cookie`, all in one line.
     #[serde(deserialize_with = "lenient")]
-    pub language_preference: Option<f64>,
+    pub cookies: Option<String>,
     /// `true`, or "maybe".
     #[serde(deserialize_with = "lenient")]
     pub has_drm: Value,

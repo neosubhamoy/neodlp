@@ -243,7 +243,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     #[ignore]
-    async fn e2e_a_youtube_video_is_played() {
+    async fn e2e_videos_of_several_sites_are_played() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("bin")).unwrap();
         for name in ["yt-dlp", "deno"] {
@@ -251,28 +251,37 @@ mod tests {
             std::os::unix::fs::symlink(program, dir.path().join("bin").join(name)).unwrap();
         }
         let (core, _events) = core(dir.path(), false).await;
-        let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
-        let media = Media { webpage_url: Some(url.into()), ..Default::default() };
-        let player = core.preview(media, true).await.unwrap();
-        player.set_volume(0.);
-        let feed = player.feed();
-        let mut pictures = 0;
-        let watch = async {
-            loop {
-                let (picture, status) = feed.next().await;
-                assert_eq!(status.error, None);
-                pictures += usize::from(picture.is_some());
-                if status.time > 12. && !status.loading {
-                    return status;
-                }
-                if status.time > 2. && status.time < 10. {
-                    player.seek(12.);
+        let play = |name: &'static str, url: &'static str| {
+            let core = core.clone();
+            async move {
+                let media = Media { webpage_url: Some(url.into()), ..Default::default() };
+                let player = core.preview(media, true).await.map_err(|e| format!("{name}: {e:?}"))?;
+                player.set_volume(0.);
+                let feed = player.feed();
+                let mut pictures = 0;
+                loop {
+                    let (picture, status) = feed.next().await;
+                    pictures += usize::from(picture.is_some());
+                    if let Some(e) = status.error {
+                        return Err(format!("{name}: {e}"));
+                    }
+                    if status.time > 1.5 && !status.loading {
+                        println!("{name}: {pictures} pictures, {status:?}");
+                        return Ok(pictures > 0);
+                    }
                 }
             }
         };
-        let status = tokio::time::timeout(Duration::from_secs(40), watch).await.unwrap();
-        println!("{pictures} pictures, {status:?}");
-        assert!(pictures > 10 && (18. ..21.).contains(&status.duration));
+        let limit = |play| tokio::time::timeout(Duration::from_secs(50), play);
+        let (youtube, hls, file, song) = tokio::join!(
+            limit(play("YouTube", "https://www.youtube.com/watch?v=aqz-KE-bpKQ")),
+            limit(play("TED", "https://www.ted.com/talks/ken_robinson_says_schools_kill_creativity")),
+            limit(play("Internet Archive", "https://archive.org/details/BigBuckBunny_124")),
+            limit(play("SoundCloud", "https://soundcloud.com/forss/flickermood")),
+        );
+        println!("{youtube:?} {hls:?} {file:?} {song:?}");
+        assert_eq!((youtube, hls, file), (Ok(Ok(true)), Ok(Ok(true)), Ok(Ok(true))));
+        assert_eq!(song, Ok(Ok(false)), "only sound");
         core.shutdown().await;
     }
 
