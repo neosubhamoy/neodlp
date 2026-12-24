@@ -316,6 +316,8 @@ impl Render for Preview {
         let centered = |child: AnyElement| {
             div()
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full()
                 .flex()
                 .items_center()
@@ -507,6 +509,23 @@ mod tests {
         assert_eq!(told(&backend), ["stopped"]);
         click("open-trimmer", cx);
         assert!(there("preview-play", cx) && !there("preview-picture", cx));
+    }
+
+    #[gpui_kit::test]
+    fn what_is_on_the_picture_is_centered(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        let off = |id: &'static str, cx: &mut VisualTestContext| {
+            cx.update(|window, _| {
+                let frame = window.find("preview").bounds().center();
+                let distance = window.find(id).bounds().center() - frame;
+                distance.x.abs().max(distance.y.abs())
+            })
+        };
+        assert!(off("preview-play", cx) < px(2.));
+        click("preview-play", cx);
+        assert!(off("preview-loading", cx) < px(2.));
+        show_picture(&backend, cx);
+        assert!(off("preview-picture", cx) < px(2.));
     }
 
     #[gpui_kit::test]

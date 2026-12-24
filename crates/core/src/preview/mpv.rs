@@ -3,7 +3,7 @@
 //!
 //! Rules learned the hard way:
 //! - The library is never unloaded.
-//! - Before the app ends, every player's thread must have ended ([`stop_all`]), or it crashes.
+//! - Before the app ends, every player's thread must have ended ([`Previews::close`]), or it crashes.
 
 use super::player::{Feed, Picture, Player, PreviewError};
 use super::source::Source;
@@ -205,67 +205,82 @@ impl Drop for MpvPlayer {
     }
 }
 
-/// The threads that may still be running.
-static THREADS: Mutex<Vec<(Sender<Message>, JoinHandle<()>)>> = Mutex::new(Vec::new());
+type Running = Vec<(Sender<Message>, JoinHandle<()>)>;
 
-/// Ends every player and waits for it. Returns whether there was one.
-pub fn stop_all() -> bool {
-    let threads = std::mem::take(&mut *THREADS.lock().unwrap());
-    let mut any = false;
-    for (messages, _) in &threads {
-        let _ = messages.send(Message::Stop);
-    }
-    for (_, thread) in threads {
-        any |= !thread.is_finished();
-        let _ = thread.join();
-    }
-    any
+/// Opens players and knows which are still running.
+#[derive(Clone)]
+pub struct Previews {
+    libraries: Arc<[PathBuf]>,
+    /// `None` once the app is closing.
+    running: Arc<Mutex<Option<Running>>>,
 }
 
-/// Starts playing. Problems with the stream itself are reported through the feed.
-pub fn open(source: &Source, proxy: Option<&str>, libraries: &[PathBuf]) -> Result<Box<dyn Player>, PreviewError> {
-    let mut lists = Vec::new();
-    for (name, value) in &source.headers {
-        lists.push(("http-header-fields", format!("{name}: {value}")));
+impl Previews {
+    /// `libraries` is where mpv's may be, best first.
+    pub fn new(libraries: Vec<PathBuf>) -> Self {
+        Self { libraries: libraries.into(), running: Arc::new(Mutex::new(Some(Vec::new()))) }
     }
-    if let Some(audio) = &source.audio {
-        lists.push(("audio-files", audio.clone()));
-    }
-    let options = proxy.map(|proxy| ("http-proxy", proxy.to_owned()));
-    start(source.video.clone(), options.into_iter().collect(), lists, libraries)
-}
 
-/// `lists` are options with several values, each given as it is.
-fn start(
-    url: String,
-    options: Vec<(&'static str, String)>,
-    lists: Vec<(&'static str, String)>,
-    libraries: &[PathBuf],
-) -> Result<Box<dyn Player>, PreviewError> {
-    let mpv = Mpv::load(libraries).map_err(PreviewError::NoLibrary)?;
-    let feed = Arc::new(Feed::default());
-    feed.update(|status| status.loading = true);
-    let (messages, inbox) = channel();
-    let player = MpvPlayer { feed: feed.clone(), messages: messages.clone() };
-    let waker = messages.clone();
-    let play = move || {
-        let result = Session::new(mpv, waker).and_then(|mut session| {
-            session.open(&url, &options, &lists)?;
-            session.play(&inbox, &feed)
-        });
-        if let Err(e) = result {
-            log::warn!("The preview stopped: {e}");
-            feed.update(|status| {
-                status.loading = false;
-                status.error = Some(e);
-            });
+    /// Starts playing. Problems with the stream itself are reported through the feed.
+    pub fn open(&self, source: &Source, proxy: Option<&str>) -> Result<Box<dyn Player>, PreviewError> {
+        let mut lists = Vec::new();
+        for (name, value) in &source.headers {
+            lists.push(("http-header-fields", format!("{name}: {value}")));
         }
-    };
-    let thread = std::thread::Builder::new().name("preview".into()).spawn(play).map_err(|e| e.to_string())?;
-    let mut threads = THREADS.lock().unwrap();
-    threads.retain(|(_, thread)| !thread.is_finished());
-    threads.push((messages, thread));
-    Ok(Box::new(player))
+        if let Some(audio) = &source.audio {
+            lists.push(("audio-files", audio.clone()));
+        }
+        let options = proxy.map(|proxy| ("http-proxy", proxy.to_owned()));
+        self.start(source.video.clone(), options.into_iter().collect(), lists)
+    }
+
+    /// `lists` are options with several values, each given as it is.
+    fn start(
+        &self,
+        url: String,
+        options: Vec<(&'static str, String)>,
+        lists: Vec<(&'static str, String)>,
+    ) -> Result<Box<dyn Player>, PreviewError> {
+        let mut running = self.running.lock().unwrap();
+        let running = running.as_mut().ok_or_else(|| "The app is closing".to_string())?;
+        let mpv = Mpv::load(&self.libraries).map_err(PreviewError::NoLibrary)?;
+        let feed = Arc::new(Feed::default());
+        feed.update(|status| status.loading = true);
+        let (messages, inbox) = channel();
+        let player = MpvPlayer { feed: feed.clone(), messages: messages.clone() };
+        let waker = messages.clone();
+        let play = move || {
+            let result = Session::new(mpv, waker).and_then(|mut session| {
+                session.open(&url, &options, &lists)?;
+                session.play(&inbox, &feed)
+            });
+            if let Err(e) = result {
+                log::warn!("The preview stopped: {e}");
+                feed.update(|status| {
+                    status.loading = false;
+                    status.error = Some(e);
+                });
+            }
+        };
+        let thread = std::thread::Builder::new().name("preview".into()).spawn(play).map_err(|e| e.to_string())?;
+        running.retain(|(_, thread)| !thread.is_finished());
+        running.push((messages, thread));
+        Ok(Box::new(player))
+    }
+
+    /// Ends every player, waits for that and lets no more start. Returns whether there was one.
+    pub fn close(&self) -> bool {
+        let running = self.running.lock().unwrap().take().unwrap_or_default();
+        for (messages, _) in &running {
+            let _ = messages.send(Message::Stop);
+        }
+        let mut any = false;
+        for (_, thread) in running {
+            any |= !thread.is_finished();
+            let _ = thread.join();
+        }
+        any
+    }
 }
 
 /// Safety: `context` is the `Sender` of a [`Session`], which outlives mpv's use of it.
@@ -522,14 +537,14 @@ mod tests {
         assert!(error.is_none_or(|e| e.starts_with("mpv could not be loaded: ")));
     }
 
-    fn libraries() -> Vec<PathBuf> {
-        mpv_libraries(Path::new("/nowhere"))
+    fn previews() -> Previews {
+        Previews::new(mpv_libraries(Path::new("/nowhere")))
     }
 
     /// Generated by mpv, so no file or network is needed.
-    fn test_video(seconds: u32) -> Box<dyn Player> {
+    fn test_video(previews: &Previews, seconds: u32) -> Box<dyn Player> {
         let url = format!("av://lavfi:testsrc=size=320x240:rate=30:duration={seconds}");
-        start(url, vec![("ao", "null".into())], vec![], &libraries()).unwrap()
+        previews.start(url, vec![("ao", "null".into())], vec![]).unwrap()
     }
 
     async fn wait(player: &dyn Player, what: &str, until: impl Fn(&Option<Picture>, &Status) -> bool) -> Option<Picture> {
@@ -549,7 +564,8 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn e2e_a_video_plays_pauses_and_seeks() {
-        let player = test_video(60);
+        let previews = previews();
+        let player = test_video(&previews, 60);
         let picture = wait(&*player, "a picture", |picture, _| picture.is_some()).await.unwrap();
         assert_eq!(picture.pixels.len(), 854 * 480 * 4);
         assert!(picture.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
@@ -562,15 +578,15 @@ mod tests {
         wait(&*player, "it seeks while paused", |_, status| status.time >= 29.9 && !status.loading).await;
         player.set_paused(false);
         wait(&*player, "it goes on", |_, status| status.time > 30.2 && !status.paused).await;
-        drop(player);
-        stop_all();
-        assert!(!stop_all(), "nothing is left");
+        assert!(previews.close(), "it was still playing");
+        assert!(!previews.close(), "nothing is left");
+        player.seek(1.);
     }
 
     #[tokio::test]
     #[ignore]
     async fn e2e_the_end_can_be_left_again() {
-        let player = test_video(1);
+        let player = test_video(&previews(), 1);
         wait(&*player, "it ends", |_, status| status.ended).await;
         player.seek(0.);
         wait(&*player, "it starts over", |_, status| !status.ended && status.time < 0.9).await;
@@ -580,16 +596,17 @@ mod tests {
     #[ignore]
     async fn e2e_a_broken_stream_is_reported() {
         let source = Source { video: "http://127.0.0.1:9/x,y:z".into(), audio: None, headers: vec![("A".into(), "b, c: d".into())] };
-        let player = open(&source, None, &libraries()).unwrap();
+        let player = previews().open(&source, None).unwrap();
         wait(&*player, "an error", |_, status| status.error.is_some() && !status.loading).await;
     }
 
     #[tokio::test]
     #[ignore]
     async fn e2e_players_can_be_opened_and_closed_quickly() {
+        let previews = previews();
         for _ in 0..30 {
-            drop(test_video(5));
+            drop(test_video(&previews, 5));
         }
-        stop_all();
+        previews.close();
     }
 }

@@ -127,7 +127,15 @@ const FRAMEWORKS: [Dependency; 5] = [
     ),
 ];
 
-const LIBRARIES: [Dependency; 12] = [
+const LIBRARIES: [Dependency; 13] = [
+    dependency(
+        "libmpv",
+        "libmpv",
+        "The player behind the video previews",
+        "https://mpv.io/",
+        "LGPLv2.1+",
+        "https://github.com/mpv-player/mpv/blob/master/Copyright",
+    ),
     dependency(
         "gpuicn",
         "gpuicn",

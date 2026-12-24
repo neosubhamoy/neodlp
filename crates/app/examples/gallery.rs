@@ -48,6 +48,7 @@ use neodlp_core::kv::KvPairs;
 use neodlp_core::links::Browser;
 use neodlp_core::logic::media::{Format, Media};
 use neodlp_core::logic::paginate::Page;
+use neodlp_core::preview::player::{Player, PreviewError};
 use neodlp_core::settings::{ColorScheme, Settings, Theme};
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
 use neodlp_core::websocket::WsStatus;
@@ -110,6 +111,9 @@ impl Backend for Pictures {
         unimplemented!()
     }
     fn cancel_metadata_fetch(&self) {
+        unimplemented!()
+    }
+    fn preview(&self, _: &Media, _: bool) -> Reply<Result<Box<dyn Player>, PreviewError>> {
         unimplemented!()
     }
     fn start_download(&self, _: StartParams) -> Reply<Result<String, String>> {

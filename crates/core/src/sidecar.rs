@@ -40,7 +40,7 @@ pub fn mpv_libraries(exe_dir: &Path) -> Vec<PathBuf> {
     if cfg!(windows) {
         vec![exe_dir.join("libmpv-2.dll")]
     } else if cfg!(target_os = "macos") {
-        let name = "libmpv.2.dylib";
+        let name = "libmpv.dylib";
         vec![
             exe_dir.join("../Frameworks").join(name),
             Path::new("/opt/homebrew/lib").join(name),

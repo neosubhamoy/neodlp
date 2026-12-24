@@ -11,7 +11,7 @@ use crate::migrations::migrate;
 use crate::logic::media::Media;
 use crate::settings::{self, DownloadSettings, Settings};
 use crate::sidecar::{mpv_libraries, Launcher};
-use crate::preview::{self, player::{Player, PreviewError}, source::Source};
+use crate::preview::{player::{Player, PreviewError}, source::Source, Previews};
 use crate::stored::Store;
 use crate::tools::pot::PotServer;
 use crate::tools::register::{copy_files, linux_files, linux_resource_dir, macos_files};
@@ -19,8 +19,6 @@ use crate::tools::ytdlp::{Platform, UpdaterConfig, YtDlp};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
 pub struct CorePaths {
@@ -70,9 +68,7 @@ pub struct Core {
     pub kv: Store<KvPairs>,
     resource_dir: PathBuf,
     home_dir: PathBuf,
-    mpv: Vec<PathBuf>,
-    /// No preview may start any more.
-    closing: Arc<AtomicBool>,
+    previews: Previews,
     flatpak: bool,
 }
 
@@ -87,7 +83,7 @@ impl Core {
             exe_dir: launcher.exe_dir().to_path_buf(),
             data_dir: launcher.data_dir().to_path_buf(),
         };
-        let mpv = mpv_libraries(launcher.exe_dir());
+        let previews = Previews::new(mpv_libraries(launcher.exe_dir()));
         let runner = SidecarRunner::new(launcher);
         let settings = settings::store(pool.clone());
         let kv = kv::store(pool.clone());
@@ -107,8 +103,7 @@ impl Core {
             kv,
             resource_dir: paths.resource_dir,
             home_dir: paths.home_dir,
-            mpv,
-            closing: Arc::default(),
+            previews,
             flatpak,
         };
         (core, receiver)
@@ -155,24 +150,18 @@ impl Core {
                 Source::find(&Media::from_json(&json), now).ok_or_else(|| "There is no stream to play".to_string())?
             }
         };
-        let (libraries, closing) = (self.mpv.clone(), self.closing.clone());
-        let open = move || {
-            if closing.load(Ordering::SeqCst) {
-                return Err(PreviewError::Other("The app is closing".into()));
-            }
-            preview::open(&source, proxy.as_deref(), &libraries)
-        };
-        tokio::task::spawn_blocking(open)
+        let previews = self.previews.clone();
+        tokio::task::spawn_blocking(move || previews.open(&source, proxy.as_deref()))
             .await
             .map_err(|e| e.to_string())?
     }
 
     /// Pauses every download and ends the helper processes, which would outlive the app.
     pub async fn shutdown(&self) {
-        self.closing.store(true, Ordering::SeqCst);
         // The app crashes on its way out if mpv is still running, or was a moment ago.
         let previews = async {
-            if let Ok(true) = tokio::task::spawn_blocking(preview::stop_all).await {
+            let previews = self.previews.clone();
+            if let Ok(true) = tokio::task::spawn_blocking(move || previews.close()).await {
                 tokio::time::sleep(Duration::from_millis(150)).await;
             }
         };
