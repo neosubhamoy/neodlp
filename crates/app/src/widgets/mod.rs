@@ -4,4 +4,5 @@ pub mod choice_card;
 pub mod number_input;
 pub mod pagination_bar;
 pub mod sliding_button;
+pub mod split;
 pub mod thumbnail;

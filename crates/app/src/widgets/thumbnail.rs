@@ -7,8 +7,8 @@ use crate::ui::theme::{UiTheme, apply_style};
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ElementId, ObjectFit, SharedString, StyleRefinement, TestSupportExt as _, Window, div,
-    img, px,
+    App, ElementId, ObjectFit, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window,
+    div, img, px,
 };
 
 /// Fills the width it gets and keeps the shape of a video. A picture of another shape is shown
@@ -18,6 +18,7 @@ pub struct Thumbnail {
     id: ElementId,
     url: SharedString,
     size: ImageSize,
+    radius: Option<Pixels>,
     style: StyleRefinement,
 }
 
@@ -31,8 +32,15 @@ impl Thumbnail {
             id: id.into(),
             url: url.map(Into::into).unwrap_or_default(),
             size,
+            radius: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// How round the corners are, instead of a little.
+    pub fn radius(mut self, radius: Pixels) -> Self {
+        self.radius = Some(radius);
+        self
     }
 }
 
@@ -47,7 +55,8 @@ impl RenderOnce for Thumbnail {
         let theme = UiTheme::read(cx).clone();
         let images = AppState::get(cx).images;
         let picture = images.update(cx, |images, cx| images.get(&self.url, self.size, cx));
-        let radius = theme.space(1.) - px(1.);
+        let outer = self.radius.unwrap_or(theme.space(1.));
+        let radius = outer - px(1.);
         let part = |name: &'static str| ElementId::from((self.id.clone(), name));
         let content = match picture {
             Picture::Loading => Skeleton::new(part("loading"))
@@ -88,7 +97,7 @@ impl RenderOnce for Thumbnail {
             .w_full()
             .aspect_ratio(16. / 9.)
             .overflow_hidden()
-            .rounded(theme.space(1.))
+            .rounded(outer)
             .border_1()
             .border_color(theme.colors.border)
             .child(content);

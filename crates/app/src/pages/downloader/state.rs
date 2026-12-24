@@ -8,10 +8,27 @@ use neodlp_core::logic::selection::{Choices, Selection};
 use neodlp_core::logic::validate;
 use std::rc::Rc;
 
-#[derive(Debug, Default)]
+/// What a search found, cheap to clone.
+#[derive(Debug, Clone)]
 pub struct Found {
-    pub media: Media,
-    pub choices: Choices,
+    pub media: Rc<Media>,
+    pub choices: Rc<Choices>,
+}
+
+/// The left panel's part of the width, for each kind of view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shares {
+    pub video: f32,
+    pub playlist: f32,
+}
+
+impl Default for Shares {
+    fn default() -> Self {
+        Self {
+            video: 0.35,
+            playlist: 0.45,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -21,8 +38,9 @@ pub struct Downloader {
     edited: bool,
     /// Dropping it ignores what the search finds.
     searching: Option<Task<()>>,
-    found: Option<Rc<Found>>,
-    pub selection: Selection,
+    found: Option<Found>,
+    selection: Selection,
+    pub shares: Shares,
 }
 
 impl Downloader {
@@ -51,8 +69,33 @@ impl Downloader {
         !self.is_searching() && validate::search_url(&self.url).is_ok()
     }
 
-    pub fn found(&self) -> Option<&Rc<Found>> {
+    pub fn found(&self) -> Option<&Found> {
         self.found.as_ref()
+    }
+
+    pub fn selection(&self) -> &Selection {
+        &self.selection
+    }
+
+    /// Other playlist videos have other formats to choose from.
+    pub fn select(&mut self, change: impl FnOnce(&mut Selection), cx: &mut Context<Self>) {
+        let items = self.selection.playlist_items.clone();
+        change(&mut self.selection);
+        let now = &self.selection.playlist_items;
+        if let Some(found) = self.found.as_mut().filter(|_| *now != items) {
+            found.choices = Rc::new(Choices::new(&found.media, now));
+        }
+        cx.notify();
+    }
+
+    /// Adds or removes one video of the playlist.
+    pub fn toggle_video(&mut self, position: u32, cx: &mut Context<Self>) {
+        let mut items = self.selection.playlist_items.clone();
+        match items.iter().position(|item| *item == position) {
+            Some(index) => drop(items.remove(index)),
+            None => items.push(position),
+        }
+        self.select(|selection| selection.choose_playlist_items(items), cx);
     }
 
     pub fn search(&mut self, cx: &mut Context<Self>) {
@@ -77,7 +120,10 @@ impl Downloader {
         match answer {
             Ok(media) if media.has_results() => {
                 let choices = Choices::new(&media, &self.selection.playlist_items);
-                self.found = Some(Rc::new(Found { media, choices }));
+                self.found = Some(Found {
+                    media: Rc::new(media),
+                    choices: Rc::new(choices),
+                });
             }
             // Core has logged what went wrong.
             _ => {
@@ -171,7 +217,7 @@ mod tests {
         let (downloader, app, backend) = downloader(cx);
         *backend.metadata.borrow_mut() = Ok(video());
         downloader.update(cx, |downloader, cx| {
-            downloader.selection.choose_format("137");
+            downloader.select(|selection| selection.choose_format("137"), cx);
             downloader.set_url(&format!(" {URL} "), cx);
             downloader.search(cx);
             assert!(downloader.is_searching());
@@ -198,6 +244,34 @@ mod tests {
         downloader.read_with(cx, |downloader, _| {
             assert_eq!(downloader.found().unwrap().media.entries.len(), 3);
             assert_eq!(downloader.selection.playlist_items, [1]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_formats_are_those_of_the_selected_videos(cx: &mut TestAppContext) {
+        let (downloader, _, backend) = downloader(cx);
+        let mut list = playlist(3);
+        // The second one lacks a format.
+        list.entries[1].as_mut().unwrap().formats.remove(0);
+        *backend.metadata.borrow_mut() = Ok(list);
+        downloader.update(cx, |downloader, cx| downloader.request(URL, cx));
+        cx.run_until_parked();
+        downloader.update(cx, |downloader, cx| {
+            let audio = |downloader: &Downloader| downloader.found().unwrap().choices.audio.len();
+            assert_eq!(audio(downloader), 2);
+            downloader.select(|selection| selection.choose_format("140"), cx);
+            downloader.toggle_video(2, cx);
+            assert_eq!(audio(downloader), 1);
+            assert_eq!(downloader.selection().format, "best", "starts over");
+            assert_eq!(downloader.selection().playlist_items, [1, 2]);
+            downloader.toggle_video(2, cx);
+            downloader.toggle_video(1, cx);
+            assert_eq!(
+                downloader.selection().playlist_items,
+                [1],
+                "one has to stay"
+            );
+            assert_eq!(audio(downloader), 2);
         });
     }
 

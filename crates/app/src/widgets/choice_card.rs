@@ -241,7 +241,7 @@ fn format_details(format: &Format, cx: &App) -> Div {
         )
 }
 
-fn creator(video: &Media) -> &str {
+pub fn creator(video: &Media) -> &str {
     [&video.creator, &video.channel, &video.uploader]
         .into_iter()
         .flatten()

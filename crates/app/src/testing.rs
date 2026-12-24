@@ -276,3 +276,21 @@ pub fn settle(cx: &mut VisualTestContext) {
         cx.update(|window, cx| window.render_frame(cx));
     }
 }
+
+/// A window high enough to see all of what a search for `media` shows.
+pub fn open_found(
+    media: Media,
+    cx: &mut TestAppContext,
+) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
+    let backend = FakeBackend::new(Loaded::default());
+    *backend.metadata.borrow_mut() = Ok(media);
+    let (_, app, backend, cx) = open_window_with(backend, cx);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(2000.)));
+    cx.update(|_, cx| {
+        app.downloader.update(cx, |downloader, cx| {
+            downloader.request("https://example.com/v", cx)
+        })
+    });
+    settle(cx);
+    (app, backend, cx)
+}
