@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeUpdateOutcome } from "./ytdlp-update";
+import { describeUpdateOutcome, updatesYtDlpByDefault } from "./ytdlp-update";
 
 describe("describeUpdateOutcome", () => {
 	it("celebrates a successful update and records the check", () => {
@@ -42,5 +42,14 @@ describe("describeUpdateOutcome", () => {
 				recordCheck: false,
 			},
 		);
+	});
+});
+
+describe("updatesYtDlpByDefault", () => {
+	it("is off only where an update asks for the password", () => {
+		expect(updatesYtDlpByDefault("windows", false)).toBe(true);
+		expect(updatesYtDlpByDefault("macos", false)).toBe(true);
+		expect(updatesYtDlpByDefault("linux", true)).toBe(true);
+		expect(updatesYtDlpByDefault("linux", false)).toBe(false);
 	});
 });
