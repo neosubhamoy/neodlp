@@ -2,11 +2,13 @@
 
 pub mod card;
 pub mod completed;
+pub mod incomplete;
 pub mod state;
 
 use super::{container_width, heading};
 use crate::state::{AppState, Page as AppPage};
 use crate::ui::alert_dialog::{alert_dialog_action, alert_dialog_cancel, alert_dialog_with};
+use crate::ui::badge::Badge;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::checkbox::Checkbox;
 use crate::ui::dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title};
@@ -19,6 +21,7 @@ use completed::{PER_PAGE, completed, completed_download};
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, SharedString, Stateful, Subscription, Window, div};
+use incomplete::incomplete_download;
 use neodlp_core::logic::library::is_completed;
 use neodlp_core::logic::paginate::Page;
 use state::{Library, Tab};
@@ -30,6 +33,7 @@ pub struct LibraryPage {
     removing: Option<String>,
     delete_files: bool,
     remove_dialog: DialogHandle,
+    stop_dialog: DialogHandle,
     _subscriptions: [Subscription; 2],
 }
 
@@ -45,6 +49,7 @@ impl LibraryPage {
             removing: None,
             delete_files: false,
             remove_dialog: DialogHandle::new(false),
+            stop_dialog: DialogHandle::new(false),
         }
     }
 
@@ -67,6 +72,18 @@ impl LibraryPage {
             0 => name.to_owned(),
             count => format!("{name} ({count})"),
         };
+        let ongoing = downloads.ongoing();
+        // The badge says more than how many there are.
+        let incomplete = match ongoing {
+            0 => TabItem::new(
+                "tab-incomplete",
+                "incomplete",
+                title("Incomplete", total - completed),
+            ),
+            ongoing => TabItem::new("tab-incomplete", "incomplete", "Incomplete")
+                .aria_label(format!("Incomplete, {ongoing} ongoing"))
+                .trailing(count_badge(ongoing, cx)),
+        };
         let library = self.library.clone();
         let tab = self.library.read(cx).tab;
         Tabs::new("library-tabs")
@@ -80,11 +97,7 @@ impl LibraryPage {
                 "completed",
                 title("Completed", completed),
             ))
-            .item(TabItem::new(
-                "tab-incomplete",
-                "incomplete",
-                title("Incomplete", total - completed),
-            ))
+            .item(incomplete)
             .on_change(move |value, _, cx| {
                 let tab = if *value == "completed" {
                     Tab::Completed
@@ -129,6 +142,70 @@ impl LibraryPage {
         })
     }
 
+    fn incomplete(&self, cx: &mut Context<Self>) -> Div {
+        let gap = UiTheme::read(cx).space(2.);
+        let list = div().w_full().flex().flex_col().gap(gap);
+        let downloads = AppState::get(cx).downloads;
+        let shown: Vec<_> = downloads
+            .read(cx)
+            .iter()
+            .filter(|download| !is_completed(download))
+            .cloned()
+            .collect();
+        if shown.is_empty() {
+            return list.child(nothing(
+                LucideIcon::CircleCheck,
+                "No Incomplete Downloads",
+                "You have all caught up! Sit back and relax or just spin up a new download to see \
+                 here :)",
+                cx,
+            ));
+        }
+        let shown = shown
+            .iter()
+            .map(|download| incomplete_download(download, cx))
+            .collect::<Vec<_>>();
+        list.children(shown)
+    }
+
+    fn stop_button(&self, cx: &App) -> Button {
+        let ongoing = AppState::get(cx).downloads.read(cx).ongoing();
+        let dialog = self.stop_dialog.clone();
+        Button::new("stop-all")
+            .variant(ButtonVariant::Destructive)
+            .size(ButtonSize::Sm)
+            .disabled(ongoing == 0)
+            .icon(LucideIcon::Square)
+            .label("Stop")
+            .on_click(move |_, window, cx| dialog.open(window, cx))
+    }
+
+    fn stop_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let library = self.library.clone();
+        alert_dialog_with(
+            "stop-dialog",
+            &self.stop_dialog,
+            |_, cx| {
+                question(
+                    "stop",
+                    "Stop all ongoing downloads?",
+                    "Are you sure you want to stop all ongoing downloads? This will pause all \
+                     downloads including the download queue.",
+                    "Stop",
+                    None,
+                    None,
+                    cx,
+                )
+            },
+            window,
+            cx,
+        )
+        .on_ok(move |_, _, cx| {
+            library.update(cx, |library, cx| library.stop_all(cx));
+            true
+        })
+    }
+
     fn remove_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let delete_files = self.delete_files;
         let check = cx.listener(|this, checked: &bool, _, cx| {
@@ -160,7 +237,7 @@ impl LibraryPage {
                             .size(theme.space(8.))
                             .text_color(red),
                     );
-                let question = question(
+                question(
                     "remove",
                     "Remove from library?",
                     "Are you sure you want to remove this download from the library? You can also \
@@ -183,8 +260,7 @@ impl LibraryPage {
                             .child(label("Delete downloaded file", cx)),
                     ),
                     cx,
-                );
-                question
+                )
             },
             window,
             cx,
@@ -243,6 +319,17 @@ fn question(
         )
 }
 
+fn count_badge(count: usize, cx: &App) -> Badge {
+    let theme = UiTheme::read(cx);
+    Badge::new(count.to_string())
+        .h(theme.space(4.))
+        .min_w(theme.space(4.))
+        .px(theme.space(1.))
+        .ml(theme.space(1.5))
+        .mt(theme.space(0.5))
+        .rounded_full()
+}
+
 /// An empty list, with a way to the page that fills it.
 fn nothing(icon: LucideIcon, title: &'static str, text: &'static str, cx: &App) -> Div {
     let theme = UiTheme::read(cx);
@@ -267,7 +354,7 @@ impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = match self.library.read(cx).tab {
             Tab::Completed => self.completed(window, cx),
-            Tab::Incomplete => div(),
+            Tab::Incomplete => self.incomplete(cx),
         };
         let theme = UiTheme::read(cx).clone();
         div()
@@ -293,10 +380,12 @@ impl Render for LibraryPage {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(self.tabs(cx)),
+                            .child(self.tabs(cx))
+                            .child(self.stop_button(cx)),
                     )
                     .child(list),
             )
             .child(self.remove_dialog(window, cx))
+            .child(self.stop_dialog(window, cx))
     }
 }
