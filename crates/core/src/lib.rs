@@ -6,6 +6,7 @@ pub mod config;
 pub mod downloader;
 pub mod events;
 pub mod extension;
+pub mod images;
 pub mod kv;
 pub mod lifetime;
 pub mod logic;

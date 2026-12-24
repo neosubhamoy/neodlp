@@ -14,8 +14,10 @@ sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "tls-native-tls
 directories = "6.0"
 futures-util = "0.3"
 tokio-tungstenite = "*"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 log = "0.4"
 regex = "1"
+reqwest = "0.13"
 shell-words = "1"
 ulid = "3"
 url = "2"
