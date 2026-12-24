@@ -1,0 +1,814 @@
+//! Starting, showing, closing and quitting the app. The window comes and goes; everything else
+//! keeps running until the user quits.
+
+use crate::backend::Loaded;
+use crate::state::{AppState, Page, ToastKind};
+use crate::window::{self, MainWindow};
+use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
+use gpui_kit::{App, AsyncApp, Global, Task, Window, WindowBounds, WindowHandle};
+use neodlp_core::downloader::manager::LogLevel;
+use neodlp_core::kv::KvPairs;
+use neodlp_core::logic::registration;
+use neodlp_core::logic::startup::{Facts, StartupPlan};
+use neodlp_core::logic::ytdlp_update::UpdateReport;
+use neodlp_core::paths::{APP_ID, APP_NAME};
+use neodlp_core::tools::ytdlp::Platform;
+use serde_json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The source of the app's own lines in the log viewer.
+const LOG_SOURCE: &str = "NEODLP";
+
+/// What the tray icon or a second launch of the app can ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesktopRequest {
+    Show,
+    Quit,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Quit {
+    #[default]
+    No,
+    /// The window is gone; downloads and helper programs are being stopped.
+    ShuttingDown,
+    Done,
+}
+
+#[derive(Default)]
+enum MainWindowState {
+    #[default]
+    Closed,
+    Opening,
+    Open(WindowHandle<MainWindow>),
+}
+
+#[derive(Default)]
+struct Lifecycle {
+    window: MainWindowState,
+    /// Where the window was when it was last closed.
+    bounds: Option<WindowBounds>,
+    quit: Quit,
+}
+
+impl Global for Lifecycle {}
+
+fn quit_stage(cx: &App) -> Quit {
+    cx.global::<Lifecycle>().quit
+}
+
+/// Starts everything the app does at launch. Needs [`AppState`]. `hidden` is for autostart: the app
+/// then waits in the tray.
+pub fn start(hidden: bool, cx: &mut App) {
+    cx.set_global(Lifecycle::default());
+    // Without this the system shows no notifications of ours.
+    cx.set_app_identity(APP_ID, APP_NAME);
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.global_mut::<Lifecycle>().window = MainWindowState::Closed;
+        }
+    })
+    .detach();
+    cx.on_app_quit(|cx| {
+        // Reached without `quit` when the system ends the app, e.g. on logging out.
+        if quit_stage(cx) != Quit::Done {
+            AppState::get(cx).backend.shutdown_blocking();
+        }
+        std::future::ready(())
+    })
+    .detach();
+    if !hidden {
+        show_window(cx);
+    }
+    let launch = AppState::get(cx).backend.launch();
+    cx.spawn(async move |cx| {
+        futures::join!(launch, load(cx));
+    })
+    .detach();
+}
+
+/// Opens the window, or brings it to the front.
+pub fn show_window(cx: &mut App) {
+    if quit_stage(cx) != Quit::No {
+        return;
+    }
+    match &cx.global::<Lifecycle>().window {
+        MainWindowState::Opening => return,
+        MainWindowState::Open(window) => {
+            let window = *window;
+            cx.activate(true);
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+            return;
+        }
+        MainWindowState::Closed => {}
+    }
+    let options = window::options(cx.global::<Lifecycle>().bounds, cx);
+    cx.global_mut::<Lifecycle>().window = MainWindowState::Opening;
+    let opening = cx.open_window(options, MainWindow::build);
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| match opened {
+            Ok(window) if quit_stage(cx) == Quit::No => {
+                cx.global_mut::<Lifecycle>().window = MainWindowState::Open(window);
+                cx.activate(true);
+            }
+            Ok(window) => {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            }
+            Err(e) => {
+                cx.global_mut::<Lifecycle>().window = MainWindowState::Closed;
+                log::error!("Could not open the window: {e:#}");
+                let body = "The window could not be opened. The log file has the details.";
+                crate::bridge::notify("window", APP_NAME, body, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Must run whenever the window is about to close, whoever closes it.
+pub fn before_closing(window: &mut Window, cx: &mut App) {
+    cx.global_mut::<Lifecycle>().bounds = Some(window.window_bounds());
+    if AppState::get(cx).settings.read(cx).values.quit_on_close {
+        quit(cx);
+    }
+}
+
+/// Stops the downloads and helper programs, then ends the app.
+pub fn quit(cx: &mut App) {
+    if quit_stage(cx) != Quit::No {
+        return;
+    }
+    cx.global_mut::<Lifecycle>().quit = Quit::ShuttingDown;
+    // Gone right away, although stopping yt-dlp can take a moment. A window that is just closing
+    // itself can't be updated here and doesn't need it.
+    for window in cx.windows() {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    let shutdown = AppState::get(cx).backend.shutdown();
+    cx.spawn(async move |cx| {
+        shutdown.await;
+        cx.update(|cx| {
+            cx.global_mut::<Lifecycle>().quit = Quit::Done;
+            cx.quit();
+        });
+    })
+    .detach();
+}
+
+/// Serves the tray icon and later launches of the app.
+pub fn listen_to_desktop(
+    mut requests: UnboundedReceiver<DesktopRequest>,
+    cx: &mut App,
+) -> Task<()> {
+    cx.spawn(async move |cx| {
+        while let Some(request) = requests.next().await {
+            cx.update(|cx| match request {
+                DesktopRequest::Show => show_window(cx),
+                DesktopRequest::Quit => quit(cx),
+            });
+        }
+    })
+}
+
+/// Every request gets an answer, or the extension would keep waiting for one.
+pub fn extension_request(request: &Value, cx: &mut App) {
+    let app = AppState::get(cx);
+    if request["command"] != "download" {
+        app.backend
+            .answer_extension(r#"{"status":"error","message":"Unknown command"}"#.into());
+        return;
+    }
+    show_window(cx);
+    app.page.update(cx, |page, cx| {
+        *page = Page::Downloader;
+        cx.notify();
+    });
+    if let Some(url) = request["url"].as_str().filter(|url| !url.is_empty()) {
+        let message =
+            format!("Received search request from neodlp browser extension for URL: {url}");
+        app.log(LogLevel::Info, LOG_SOURCE, message, cx);
+        app.search.update(cx, |search, cx| {
+            search.request(url);
+            cx.notify();
+        });
+    }
+    app.backend
+        .answer_extension(r#"{"status":"success"}"#.into());
+}
+
+/// Reads the saved data, then does what is due at launch.
+async fn load(cx: &mut AsyncApp) {
+    let app = cx.update(|cx| AppState::get(cx));
+    let loaded = match app.backend.load().await {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            cx.update(|cx| {
+                app.log(
+                    LogLevel::Error,
+                    LOG_SOURCE,
+                    format!("Could not read the saved data: {e}"),
+                    cx,
+                );
+                app.toast(
+                    ToastKind::Error,
+                    "Could not read your downloads and settings",
+                    e,
+                    cx,
+                );
+            });
+            return;
+        }
+    };
+    app.backend.set_download_dir(&loaded.settings.download_dir);
+    let plan = plan(&app, &loaded);
+    cx.update(|cx| {
+        app.settings.update(cx, |settings, cx| {
+            settings.values = loaded.settings;
+            settings.uses_defaults = loaded.uses_defaults;
+            settings.kv = loaded.kv;
+            cx.notify();
+        });
+        app.downloads.update(cx, |downloads, cx| {
+            downloads.set_loaded(loaded.downloads);
+            cx.notify();
+        });
+        read_ytdlp_version(cx);
+        if plan.register {
+            register(cx).detach();
+        }
+        if plan.update_ytdlp {
+            update_ytdlp(cx).detach();
+        }
+    });
+}
+
+fn plan(app: &AppState, loaded: &Loaded) -> StartupPlan {
+    let environment = &app.environment;
+    StartupPlan::new(&Facts {
+        platform: environment.platform,
+        flatpak: environment.flatpak,
+        app_version: environment.version,
+        registered_version: loaded.kv.registered_version(environment.platform),
+        ytdlp_auto_update: loaded.settings.ytdlp_auto_update,
+        ytdlp_last_check: loaded.kv.ytdlp_update_last_check,
+        now: now_ms(),
+    })
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as i64)
+}
+
+fn read_ytdlp_version(cx: &mut App) {
+    let app = AppState::get(cx);
+    let version = app.backend.ytdlp_version();
+    cx.spawn(async move |cx| match version.await {
+        Ok(version) => app.tools.update(cx, |tools, cx| {
+            tools.ytdlp_version = Some(version);
+            cx.notify();
+        }),
+        Err(e) => log::warn!("Could not read yt-dlp's version: {e}"),
+    })
+    .detach();
+}
+
+/// Puts this version's integration files in place.
+fn register(cx: &mut App) -> Task<()> {
+    let app = AppState::get(cx);
+    let (platform, version) = (app.environment.platform, app.environment.version);
+    let name = if platform == Platform::MacOs {
+        "macOS"
+    } else {
+        "Linux"
+    };
+    app.log(
+        LogLevel::Info,
+        LOG_SOURCE,
+        format!("Running {name} registration"),
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        let remember = {
+            let app = app.clone();
+            let mut cx = cx.clone();
+            async move {
+                save_kv(
+                    &app,
+                    move |kv| kv.set_registered_version(platform, version),
+                    &mut cx,
+                )
+                .await
+            }
+        };
+        let update = app.environment.flatpak.then(|| {
+            let cx = cx.clone();
+            async move { cx.update(update_ytdlp).await }
+        });
+        let result = registration::register(app.backend.register(), remember, update).await;
+        cx.update(|cx| match result {
+            Ok(()) => app.log(
+                LogLevel::Info,
+                LOG_SOURCE,
+                format!("{name} registration successful"),
+                cx,
+            ),
+            Err(e) => app.log(
+                LogLevel::Error,
+                LOG_SOURCE,
+                format!("{name} registration failed: {e}"),
+                cx,
+            ),
+        });
+    })
+}
+
+/// Updates yt-dlp and tells the user how it went.
+pub fn update_ytdlp(cx: &mut App) -> Task<()> {
+    let app = AppState::get(cx);
+    let started = now_ms();
+    let update = app
+        .backend
+        .update_ytdlp(app.settings.read(cx).values.ytdlp_update_channel.clone());
+    set_updating(&app, true, cx);
+    cx.spawn(async move |cx| {
+        let report = match update.await {
+            Ok(outcome) => UpdateReport::new(&outcome),
+            Err(e) => {
+                // Another update is running, which still owns the "updating" state.
+                cx.update(|cx| app.toast(ToastKind::Error, "Update failed", e, cx));
+                return;
+            }
+        };
+        if report.success {
+            if let Err(e) = save_kv(
+                &app,
+                move |kv| kv.ytdlp_update_last_check = Some(started),
+                cx,
+            )
+            .await
+            {
+                log::warn!("Could not remember the yt-dlp update check: {e}");
+            }
+            cx.update(read_ytdlp_version);
+        }
+        cx.update(|cx| {
+            set_updating(&app, false, cx);
+            let kind = if report.success {
+                ToastKind::Success
+            } else {
+                ToastKind::Error
+            };
+            app.toast(kind, report.title, report.description, cx);
+        });
+    })
+}
+
+fn set_updating(app: &AppState, updating: bool, cx: &mut App) {
+    app.tools.update(cx, |tools, cx| {
+        tools.updating_ytdlp = updating;
+        cx.notify();
+    });
+}
+
+async fn save_kv(
+    app: &AppState,
+    change: impl FnOnce(&mut KvPairs) + Send + 'static,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    let kv = app.backend.update_kv(Box::new(change)).await?;
+    app.settings.update(cx, |settings, cx| {
+        settings.kv = kv;
+        cx.notify();
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Environment, ToastKind};
+    use crate::testing::{FakeBackend, download};
+    use futures::channel::oneshot;
+    #[cfg(target_os = "linux")]
+    use gpui_kit::{Decorations, Tiling, test::TestWindowExt};
+    use gpui_kit::{TestAppContext, VisualTestContext, px, size};
+    use neodlp_core::tools::ytdlp::UpdateOutcome;
+    use serde_json::json;
+    use std::rc::Rc;
+
+    fn loaded() -> Loaded {
+        Loaded {
+            uses_defaults: true,
+            downloads: vec![download("a", "paused")],
+            // Nothing to do at launch unless a test says so.
+            kv: KvPairs {
+                linux_registered_version: Some("1.0.0".into()),
+                ytdlp_update_last_check: Some(i64::MAX / 2),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn start_with(
+        backend: &Rc<FakeBackend>,
+        environment: Environment,
+        hidden: bool,
+        cx: &mut TestAppContext,
+    ) -> AppState {
+        let app = cx.update(|cx| {
+            let app = AppState::install(backend.clone(), environment, cx);
+            start(hidden, cx);
+            app
+        });
+        cx.run_until_parked();
+        app
+    }
+
+    fn start_app(loaded: Loaded, cx: &mut TestAppContext) -> (Rc<FakeBackend>, AppState) {
+        let backend = FakeBackend::new(loaded);
+        let app = start_with(&backend, Environment::test(), false, cx);
+        (backend, app)
+    }
+
+    fn quits_on_close() -> Loaded {
+        let mut loaded = loaded();
+        loaded.settings.quit_on_close = true;
+        loaded
+    }
+
+    /// Like the window manager's close button.
+    fn close_from_outside(cx: &mut TestAppContext) {
+        let mut window = VisualTestContext::from_window(cx.windows()[0], cx);
+        assert!(window.simulate_close(), "the app agrees");
+        window.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn launching_loads_everything_and_opens_the_window(cx: &mut TestAppContext) {
+        let (backend, app) = start_app(loaded(), cx);
+        assert_eq!(
+            backend.calls(),
+            ["launch", "load", "set_download_dir \"\"", "ytdlp_version"]
+        );
+        assert_eq!(cx.windows().len(), 1);
+        assert_eq!(
+            cx.app_identity().unwrap().0,
+            "com.neosubhamoy.neodlp",
+            "needed for notifications"
+        );
+        cx.update(|cx| {
+            assert!(app.downloads.read(cx).get("a").is_some());
+            assert!(app.settings.read(cx).uses_defaults);
+            assert_eq!(
+                app.tools.read(cx).ytdlp_version.as_deref(),
+                Some("2026.12.01")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_hidden_launch_works_without_a_window(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        start_with(&backend, Environment::test(), true, cx);
+        assert!(cx.windows().is_empty());
+        assert!(
+            backend
+                .calls()
+                .contains(&"set_download_dir \"\"".to_string())
+        );
+        cx.update(show_window);
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn showing_twice_opens_one_window(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        start_with(&backend, Environment::test(), true, cx);
+        cx.update(|cx| {
+            show_window(cx);
+            show_window(cx);
+        });
+        cx.run_until_parked();
+        cx.update(show_window);
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn closing_keeps_the_app_running_by_default(cx: &mut TestAppContext) {
+        let (backend, app) = start_app(loaded(), cx);
+        cx.update(|cx| app.page.update(cx, |page, _| *page = Page::Library));
+        let window = cx.windows()[0];
+        cx.simulate_window_resize(window, size(px(900.), px(500.)));
+        close_from_outside(cx);
+        assert!(cx.windows().is_empty());
+        assert!(!backend.calls().contains(&"shutdown".to_string()));
+
+        cx.update(show_window);
+        cx.run_until_parked();
+        let size_again = cx.windows()[0]
+            .update(cx, |_, window, _| window.bounds().size)
+            .unwrap();
+        assert_eq!(
+            size_again,
+            size(px(900.), px(500.)),
+            "it reopens as it was left"
+        );
+        cx.update(|cx| assert_eq!(*app.page.read(cx), Page::Library));
+    }
+
+    #[gpui_kit::test]
+    fn closing_quits_when_the_setting_says_so(cx: &mut TestAppContext) {
+        let (backend, _) = start_app(quits_on_close(), cx);
+        let (release, hold) = oneshot::channel();
+        backend.hold_shutdown.replace(Some(hold));
+        close_from_outside(cx);
+        assert_eq!(backend.calls().last().unwrap(), "shutdown");
+        assert!(cx.windows().is_empty(), "the window goes at once");
+        assert_eq!(
+            cx.update(|cx| quit_stage(cx)),
+            Quit::ShuttingDown,
+            "the downloads are still stopping"
+        );
+
+        cx.update(show_window);
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty(), "it can't come back while quitting");
+
+        release.send(()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| quit_stage(cx)), Quit::Done);
+    }
+
+    /// The old app only looked at the setting when it started.
+    #[gpui_kit::test]
+    fn a_changed_close_setting_applies_at_once(cx: &mut TestAppContext) {
+        let (backend, app) = start_app(quits_on_close(), cx);
+        cx.update(|cx| {
+            app.settings
+                .update(cx, |settings, _| settings.values.quit_on_close = false)
+        });
+        close_from_outside(cx);
+        assert!(!backend.calls().contains(&"shutdown".to_string()));
+    }
+
+    #[gpui_kit::test]
+    fn quitting_twice_shuts_down_once(cx: &mut TestAppContext) {
+        let (backend, _) = start_app(loaded(), cx);
+        cx.update(|cx| {
+            quit(cx);
+            quit(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            backend
+                .calls()
+                .iter()
+                .filter(|call| *call == "shutdown")
+                .count(),
+            1
+        );
+        // The system asks once more on the way out; everything has stopped by then.
+        cx.quit();
+        assert!(!backend.calls().contains(&"shutdown_blocking".to_string()));
+    }
+
+    #[gpui_kit::test]
+    fn downloads_also_stop_when_the_system_ends_the_app(cx: &mut TestAppContext) {
+        let (backend, _) = start_app(loaded(), cx);
+        cx.quit();
+        assert_eq!(backend.calls().last().unwrap(), "shutdown_blocking");
+    }
+
+    #[gpui_kit::test]
+    fn the_extension_opens_the_window_and_starts_a_search(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        let app = start_with(&backend, Environment::test(), true, cx);
+        cx.update(|cx| {
+            app.page.update(cx, |page, _| *page = Page::Settings);
+            extension_request(
+                &json!({ "command": "download", "url": "https://a.b/c", "argument": "" }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        assert_eq!(
+            backend.calls().last().unwrap(),
+            r#"answer_extension {"status":"success"}"#
+        );
+        cx.update(|cx| {
+            assert_eq!(*app.page.read(cx), Page::Downloader);
+            assert_eq!(
+                app.search
+                    .update(cx, |search, _| search.take_request())
+                    .as_deref(),
+                Some("https://a.b/c")
+            );
+        });
+    }
+
+    /// Without an answer the extension would wait forever.
+    #[gpui_kit::test]
+    fn unknown_extension_requests_are_answered_too(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        start_with(&backend, Environment::test(), true, cx);
+        cx.update(|cx| extension_request(&json!({ "command": "dance" }), cx));
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty());
+        assert!(
+            backend
+                .calls()
+                .last()
+                .unwrap()
+                .starts_with(r#"answer_extension {"status":"error""#)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_new_version_registers_and_updates_ytdlp(cx: &mut TestAppContext) {
+        let mut loaded = loaded();
+        loaded.kv = KvPairs {
+            linux_registered_version: Some("0.9.0".into()),
+            ..Default::default()
+        };
+        let (backend, app) = start_app(loaded, cx);
+        let calls = backend.calls();
+        for call in [
+            "register",
+            "update_kv checked=false registered=Some(\"1.0.0\")",
+            "update_ytdlp nightly",
+            "update_kv checked=true registered=Some(\"0.9.0\")",
+        ] {
+            assert!(
+                calls.contains(&call.to_string()),
+                "{call} is missing in {calls:?}"
+            );
+        }
+        assert_eq!(
+            calls.iter().filter(|c| *c == "ytdlp_version").count(),
+            2,
+            "read again after the update"
+        );
+        cx.update(|cx| {
+            let toasts = app
+                .toasts
+                .read(cx)
+                .iter()
+                .map(|t| t.title.to_string())
+                .collect::<Vec<_>>();
+            assert_eq!(toasts, ["Update successful"]);
+            assert!(!app.tools.read(cx).updating_ytdlp);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn flatpak_updates_ytdlp_only_after_installing_it(cx: &mut TestAppContext) {
+        let mut loaded = loaded();
+        loaded.kv = KvPairs::default();
+        let backend = FakeBackend::new(loaded);
+        start_with(
+            &backend,
+            Environment {
+                flatpak: true,
+                ..Environment::test()
+            },
+            false,
+            cx,
+        );
+        let calls = backend.calls();
+        let position = |call: &str| calls.iter().position(|c| c == call).unwrap();
+        assert!(position("register") < position("update_ytdlp nightly"));
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| c.starts_with("update_ytdlp"))
+                .count(),
+            1
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_registration_is_tried_again_next_time(cx: &mut TestAppContext) {
+        let mut loaded = loaded();
+        loaded.kv.linux_registered_version = None;
+        let backend = FakeBackend::new(loaded);
+        *backend.registering.borrow_mut() = Err("no space".into());
+        let app = start_with(&backend, Environment::test(), false, cx);
+        assert!(
+            !backend
+                .calls()
+                .iter()
+                .any(|call| call.starts_with("update_kv"))
+        );
+        cx.update(|cx| {
+            let last = app
+                .logs
+                .read(cx)
+                .iter()
+                .next_back()
+                .unwrap()
+                .message
+                .clone();
+            assert_eq!(last, "Linux registration failed: no space");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_ytdlp_update_is_reported_and_not_counted(cx: &mut TestAppContext) {
+        let (backend, app) = start_app(loaded(), cx);
+        *backend.update.borrow_mut() = Ok(UpdateOutcome::Failed {
+            message: "x".into(),
+        });
+        cx.update(update_ytdlp).detach();
+        cx.run_until_parked();
+        *backend.update.borrow_mut() = Err("An update is already running".into());
+        cx.update(update_ytdlp).detach();
+        cx.run_until_parked();
+        assert!(
+            !backend
+                .calls()
+                .iter()
+                .any(|call| call.starts_with("update_kv"))
+        );
+        cx.update(|cx| {
+            let toasts = app
+                .toasts
+                .read(cx)
+                .iter()
+                .map(|t| (t.kind, t.description.to_string()))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                toasts,
+                [
+                    (ToastKind::Error, "Failed to update yt-dlp.".to_string()),
+                    (ToastKind::Error, "An update is already running".to_string())
+                ]
+            );
+        });
+    }
+
+    /// Starting downloads with default folders could put files in the wrong place.
+    #[gpui_kit::test]
+    fn nothing_starts_when_the_saved_data_is_unreadable(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        *backend.loaded.borrow_mut() = Err("disk error".into());
+        let app = start_with(&backend, Environment::test(), false, cx);
+        assert_eq!(backend.calls(), ["launch", "load"]);
+        cx.update(|cx| {
+            assert_eq!(
+                app.toasts.read(cx).iter().next().unwrap().description,
+                "disk error"
+            )
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_desktop_can_show_and_quit_the_app(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        start_with(&backend, Environment::test(), true, cx);
+        let (sender, requests) = futures::channel::mpsc::unbounded();
+        cx.update(|cx| listen_to_desktop(requests, cx)).detach();
+        sender.unbounded_send(DesktopRequest::Show).unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        sender.unbounded_send(DesktopRequest::Quit).unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| quit_stage(cx)), Quit::Done);
+    }
+
+    /// Windows presses the buttons itself and macOS has its own.
+    #[cfg(target_os = "linux")]
+    #[gpui_kit::test]
+    fn the_title_bar_closes_the_window(cx: &mut TestAppContext) {
+        let (backend, _) = start_app(quits_on_close(), cx);
+        let window = cx.windows()[0];
+        VisualTestContext::from_window(window, cx).update(|window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("titlebar-close").is_none(),
+                "the system already draws a frame"
+            );
+        });
+        cx.simulate_window_decorations_change(
+            window,
+            Decorations::Client {
+                tiling: Tiling::default(),
+            },
+        );
+        VisualTestContext::from_window(window, cx).update(|window, cx| {
+            window.render_frame(cx);
+            window.click("titlebar-close", cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty());
+        assert_eq!(backend.calls().last().unwrap(), "shutdown");
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+# Takes over the name `neodlp` once the Tauri app in src-tauri is gone.
+name = "neodlp-app"
+version = "0.4.5"
+description = "Modern Video/Audio Downloader based on YT-DLP with Browser Integration"
+authors = ["neosubhamoy <hey@neosubhamoy.com>"]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "neodlp_app"
+
+[[bin]]
+name = "neodlp-app"
+path = "src/main.rs"
+
+[dependencies]
+neodlp-core = { path = "../core" }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+futures = "0.3"
+log = "0.4"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["test-support"] }

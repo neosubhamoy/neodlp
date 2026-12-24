@@ -1,0 +1,11 @@
+//! NeoDLP's desktop app: a GPUI front end over `neodlp-core`.
+
+pub mod assets;
+pub mod backend;
+pub mod bridge;
+pub mod lifecycle;
+pub mod state;
+#[cfg(test)]
+mod testing;
+pub mod theme;
+pub mod window;

@@ -1,0 +1,170 @@
+//! What the UI asks of `neodlp-core`. Tests replace it with a fake, so they need no database, no
+//! network and no yt-dlp.
+
+use futures::FutureExt;
+use futures::future::BoxFuture;
+use neodlp_core::app::Core;
+use neodlp_core::downloader::repo::DownloadState;
+use neodlp_core::kv::KvPairs;
+use neodlp_core::logic::startup::download_paths;
+use neodlp_core::paths::AppPaths;
+use neodlp_core::settings::Settings;
+use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use std::path::PathBuf;
+use std::time::Duration;
+use tokio::runtime::Handle;
+
+/// Work that already runs in the background; it can be awaited from the UI thread.
+pub type Reply<T> = BoxFuture<'static, T>;
+
+/// Stopping yt-dlp normally takes a moment; never let it keep the app from quitting.
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
+/// The system is already ending the app and may lose patience.
+const BLOCKING_SHUTDOWN_LIMIT: Duration = Duration::from_secs(3);
+
+/// Everything read from the database at launch.
+#[derive(Debug, Clone, Default)]
+pub struct Loaded {
+    pub settings: Settings,
+    pub uses_defaults: bool,
+    pub kv: KvPairs,
+    pub downloads: Vec<DownloadState>,
+}
+
+pub trait Backend: 'static {
+    /// Recovers interrupted downloads and starts the servers that should run.
+    fn launch(&self) -> Reply<()>;
+    fn load(&self) -> Reply<Result<Loaded, String>>;
+    /// Nothing is downloaded before this. `chosen` is empty for the default folder.
+    fn set_download_dir(&self, chosen: &str);
+    fn ytdlp_version(&self) -> Reply<Result<String, String>>;
+    /// Fails only when an update is already running.
+    fn update_ytdlp(&self, channel: String) -> Reply<Result<UpdateOutcome, String>>;
+    /// Copies the integration files into place (macOS and Linux).
+    fn register(&self) -> Reply<Result<(), String>>;
+    fn update_kv(
+        &self,
+        change: Box<dyn FnOnce(&mut KvPairs) + Send>,
+    ) -> Reply<Result<KvPairs, String>>;
+    fn answer_extension(&self, answer: String);
+    /// Pauses the downloads and ends the helper processes.
+    fn shutdown(&self) -> Reply<()>;
+    /// The same, for when the system ends the app and there is no time to come back.
+    fn shutdown_blocking(&self);
+}
+
+pub struct CoreBackend {
+    core: Core,
+    runtime: Handle,
+    downloads_dir: PathBuf,
+    flatpak: bool,
+}
+
+impl CoreBackend {
+    pub fn new(core: Core, runtime: Handle, paths: &AppPaths, flatpak: bool) -> Self {
+        Self {
+            core,
+            runtime,
+            downloads_dir: paths.downloads_dir.clone(),
+            flatpak,
+        }
+    }
+
+    /// Runs `work` on the runtime whether or not anyone waits for it.
+    fn run<T: Send + 'static>(&self, work: impl Future<Output = T> + Send + 'static) -> Reply<T> {
+        let task = self.runtime.spawn(work);
+        // The runtime outlives the UI and tasks are never cancelled, so this only fails on a panic.
+        async move { task.await.expect("a background task panicked") }.boxed()
+    }
+}
+
+impl Backend for CoreBackend {
+    fn launch(&self) -> Reply<()> {
+        let core = self.core.clone();
+        self.run(async move { core.launch().await })
+    }
+
+    fn load(&self) -> Reply<Result<Loaded, String>> {
+        let core = self.core.clone();
+        self.run(async move {
+            let text = |e: &dyn std::fmt::Display| e.to_string();
+            Ok(Loaded {
+                settings: core.settings.load().await.map_err(|e| text(&e))?,
+                uses_defaults: core.settings.is_empty().await.map_err(|e| text(&e))?,
+                kv: core.kv.load().await.map_err(|e| text(&e))?,
+                downloads: core.downloads.list_states().await?,
+            })
+        })
+    }
+
+    fn set_download_dir(&self, chosen: &str) {
+        let paths = download_paths(
+            chosen,
+            &self.downloads_dir,
+            &std::env::temp_dir(),
+            self.flatpak,
+        );
+        // Starts waiting downloads, which needs the runtime.
+        let _guard = self.runtime.enter();
+        self.core.downloads.set_paths(paths);
+    }
+
+    fn ytdlp_version(&self) -> Reply<Result<String, String>> {
+        let core = self.core.clone();
+        self.run(async move { core.ytdlp.version().await })
+    }
+
+    fn update_ytdlp(&self, channel: String) -> Reply<Result<UpdateOutcome, String>> {
+        let core = self.core.clone();
+        self.run(async move { core.ytdlp.update(&channel).await })
+    }
+
+    fn register(&self) -> Reply<Result<(), String>> {
+        let core = self.core.clone();
+        self.run(async move {
+            match Platform::current() {
+                Platform::Linux => core.register_linux().await,
+                Platform::MacOs => core.register_macos().await,
+                Platform::Windows => Ok(()),
+            }
+        })
+    }
+
+    fn update_kv(
+        &self,
+        change: Box<dyn FnOnce(&mut KvPairs) + Send>,
+    ) -> Reply<Result<KvPairs, String>> {
+        let core = self.core.clone();
+        self.run(async move { core.kv.update(change).await.map_err(|e| e.to_string()) })
+    }
+
+    fn answer_extension(&self, answer: String) {
+        let core = self.core.clone();
+        self.runtime.spawn(async move {
+            if let Err(e) = core.extension.respond(answer).await {
+                log::warn!("Could not answer the browser extension: {e}");
+            }
+        });
+    }
+
+    fn shutdown(&self) -> Reply<()> {
+        let core = self.core.clone();
+        self.run(async move {
+            if tokio::time::timeout(SHUTDOWN_LIMIT, core.shutdown())
+                .await
+                .is_err()
+            {
+                log::warn!("Quitting although some downloads didn't stop in time");
+                core.pot.shutdown();
+            }
+        })
+    }
+
+    fn shutdown_blocking(&self) {
+        let core = self.core.clone();
+        self.runtime.block_on(async move {
+            let _ = tokio::time::timeout(BLOCKING_SHUTDOWN_LIMIT, core.shutdown()).await;
+            core.pot.shutdown();
+        });
+    }
+}
