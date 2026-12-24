@@ -1,8 +1,13 @@
 //! What the UI shows and decides, without any UI: formatting, choosing formats, checking input.
-//! Everything here is pure, so it is tested without a window.
+//! Nothing here touches the disk, the network or a process, so it is tested without a window.
 
+pub mod events;
 pub mod format;
 pub mod formats;
 pub mod media;
 pub mod paginate;
+pub mod registration;
 pub mod selection;
+pub mod startup;
+pub mod validate;
+pub mod ytdlp_update;

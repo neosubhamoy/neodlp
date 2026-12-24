@@ -18,6 +18,7 @@ log = "0.4"
 regex = "1"
 shell-words = "1"
 ulid = "3"
+url = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
