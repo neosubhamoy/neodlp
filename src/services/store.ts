@@ -180,6 +180,8 @@ export const useDownloadActionStatesStore = create<DownloadActionStatesStore>(
 	}),
 );
 
+let ytDlpAutoUpdateDefault = true;
+
 export const useSettingsPageStatesStore = create<SettingsPageStatesStore>(
 	(set) => ({
 		activeTab: "app",
@@ -192,7 +194,7 @@ export const useSettingsPageStatesStore = create<SettingsPageStatesStore>(
 		isUpdatingYtDlp: false,
 		settings: {
 			ytdlp_update_channel: "nightly",
-			ytdlp_auto_update: true,
+			ytdlp_auto_update: ytDlpAutoUpdateDefault,
 			theme: "system",
 			color_scheme: "default",
 			download_dir: "",
@@ -287,7 +289,7 @@ export const useSettingsPageStatesStore = create<SettingsPageStatesStore>(
 			set(() => ({
 				settings: {
 					ytdlp_update_channel: "nightly",
-					ytdlp_auto_update: true,
+					ytdlp_auto_update: ytDlpAutoUpdateDefault,
 					theme: "system",
 					color_scheme: "default",
 					download_dir: "",
@@ -412,3 +414,11 @@ export const useEnvironmentStore = create<EnvironmentStore>((set) => ({
 	setIsAppimage: (isAppimage) => set(() => ({ isAppimage })),
 	setAppDirPath: (path) => set(() => ({ appDirPath: path })),
 }));
+
+/** Depends on the platform. Call it before the saved settings are loaded. */
+export function setYtDlpAutoUpdateDefault(enabled: boolean) {
+	ytDlpAutoUpdateDefault = enabled;
+	useSettingsPageStatesStore
+		.getState()
+		.setSettingsKey("ytdlp_auto_update", enabled);
+}
