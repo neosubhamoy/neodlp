@@ -317,6 +317,7 @@ impl RenderOnce for Slider {
 
         let root = div()
             .id(self.id)
+            .test_support()
             .relative()
             .w_full()
             .h(thumb)

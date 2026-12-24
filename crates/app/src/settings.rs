@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 type Change = Arc<dyn Fn(&mut Settings) + Send + Sync>;
-type Then = Box<dyn FnOnce(&mut App)>;
+type Then = Box<dyn FnOnce(bool, &mut App)>;
 
 enum Step {
     Change(Change, Then),
@@ -94,30 +94,47 @@ impl SettingsState {
 }
 
 pub fn save(change: impl Fn(&mut Settings) + Send + Sync + 'static, cx: &mut App) {
-    save_then(change, |_| (), cx);
+    save_then(change, |_, _| (), cx);
 }
 
-/// `then` runs once the change is saved, and not at all if that fails.
+/// `then` learns whether the change was saved. A failure is already shown to the user.
 pub fn save_then(
     change: impl Fn(&mut Settings) + Send + Sync + 'static,
-    then: impl FnOnce(&mut App) + 'static,
+    then: impl FnOnce(bool, &mut App) + 'static,
     cx: &mut App,
 ) {
     let settings = AppState::get(cx).settings;
-    let changed = settings.update(cx, |settings, cx| {
+    let mut then = Some(then);
+    settings.update(cx, |settings, cx| {
         let before = settings.values.clone();
         change(&mut settings.values);
-        if settings.values == before {
-            return false;
+        if settings.values != before
+            && let Some(then) = then.take()
+        {
+            let step = Step::Change(Arc::new(change), Box::new(then));
+            settings.steps.push_back(step);
+            cx.notify();
         }
-        let step = Step::Change(Arc::new(change), Box::new(then));
-        settings.steps.push_back(step);
-        cx.notify();
-        true
     });
-    if changed {
-        write(cx);
+    match then {
+        Some(then) => then(true, cx),
+        None => write(cx),
     }
+}
+
+/// Saves what was typed into a form, which deserves an answer.
+pub fn save_and_tell(
+    change: impl Fn(&mut Settings) + Send + Sync + 'static,
+    title: &'static str,
+    description: String,
+    cx: &mut App,
+) {
+    let tell = move |saved, cx: &mut App| {
+        if saved {
+            AppState::get(cx).toast(ToastKind::Success, title, description, cx);
+        }
+    };
+    save_then(change, tell, cx);
 }
 
 /// Puts everything back to its default, including the extension's port.
@@ -172,10 +189,11 @@ fn changed(app: &AppState, count: usize, result: Result<Settings, String>, cx: &
         cx.notify();
         settings.finish(count, result.ok())
     });
-    match error {
-        None => then.into_iter().for_each(|then| then(cx)),
-        Some(e) => failed(app, "Failed to update settings", e, cx),
+    let saved = error.is_none();
+    if let Some(e) = error {
+        failed(app, "Failed to update settings", e, cx);
     }
+    then.into_iter().for_each(|then| then(saved, cx));
 }
 
 fn was_reset(app: &AppState, result: Result<(), String>, saved: Option<Settings>, cx: &mut App) {
@@ -198,7 +216,7 @@ fn was_reset(app: &AppState, result: Result<(), String>, saved: Option<Settings>
     }
 }
 
-fn failed(app: &AppState, title: &'static str, error: String, cx: &mut App) {
+pub fn failed(app: &AppState, title: &'static str, error: String, cx: &mut App) {
     app.log(LogLevel::Error, "NEODLP", format!("{title}: {error}"), cx);
     app.toast(ToastKind::Error, title, error, cx);
 }
@@ -256,7 +274,14 @@ mod tests {
         cx.update(|_, cx| {
             app.settings
                 .update(cx, |state, _| state.uses_defaults = true);
-            save_then(retries(9), move |_| *count.borrow_mut() += 1, cx);
+            save_then(
+                retries(9),
+                move |saved, _| {
+                    assert!(saved);
+                    *count.borrow_mut() += 1
+                },
+                cx,
+            );
             assert_eq!(app.settings.read(cx).values.downloads.max_retries, 9);
         });
         assert_eq!(*done.borrow(), 0, "not before it is saved");
@@ -310,7 +335,7 @@ mod tests {
         };
         let (app, backend, cx) = open(saved, cx);
         *backend.saving.borrow_mut() = Err("disk full".into());
-        cx.update(|_, cx| save_then(retries(9), |_| panic!("it isn't saved"), cx));
+        cx.update(|_, cx| save_then(retries(9), |saved, _| assert!(!saved), cx));
         settle(cx);
         cx.update(|_, cx| {
             let values = &app.settings.read(cx).values;

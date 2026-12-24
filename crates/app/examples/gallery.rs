@@ -69,6 +69,7 @@ fn main() {
             let environment = Environment {
                 platform: Platform::current(),
                 flatpak: false,
+                appimage: false,
                 version: "0.0.0",
             };
             AppState::install(Rc::new(Pictures), environment, cx);

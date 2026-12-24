@@ -8,8 +8,16 @@ type File = (&'static str, &'static [u8]);
 
 const FILES: &[File] = &[
     (
+        "icons/chrome.svg",
+        include_bytes!("../assets/icons/chrome.svg"),
+    ),
+    (
         "icons/close.svg",
         include_bytes!("../assets/icons/close.svg"),
+    ),
+    (
+        "icons/firefox.svg",
+        include_bytes!("../assets/icons/firefox.svg"),
     ),
     (
         "icons/flag-india.svg",
@@ -34,6 +42,14 @@ const FILES: &[File] = &[
     (
         "icons/unmaximize.svg",
         include_bytes!("../assets/icons/unmaximize.svg"),
+    ),
+    (
+        "icons/verified.svg",
+        include_bytes!("../assets/icons/verified.svg"),
+    ),
+    (
+        "images/neosubhamoy.jpg",
+        include_bytes!("../assets/images/neosubhamoy.jpg"),
     ),
 ];
 
@@ -72,6 +88,7 @@ mod tests {
         // The components' own icons.
         let lucide = Assets.load(gpui_icons::LucideIcon::X.asset_path()).unwrap();
         assert!(lucide.unwrap().starts_with(b"<svg"));
-        assert_eq!(Assets.list("icons/").unwrap().len(), FILES.len());
+        let count = |folder| Assets.list(folder).unwrap().len();
+        assert_eq!(count("icons/") + count("images/"), FILES.len());
     }
 }

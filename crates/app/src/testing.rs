@@ -2,11 +2,12 @@
 
 use crate::backend::{Backend, Loaded, Reply};
 use crate::pages::library::state::Show;
+use crate::pages::settings::state::AppTab;
 use crate::state::{AppState, Environment, Page};
 use crate::window::MainWindow;
 use futures::FutureExt;
 use futures::channel::oneshot;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 use image::RgbaImage;
 use neodlp_core::downloader::manager::{Paths, StartParams};
@@ -372,6 +373,7 @@ impl Environment {
         Self {
             platform: Platform::Linux,
             flatpak: false,
+            appimage: false,
             version: "1.0.0",
         }
     }
@@ -452,4 +454,54 @@ pub fn open_library(
     });
     settle(cx);
     (app, backend, cx)
+}
+
+/// The settings page showing `tab`, in a window high enough to see all of it.
+pub fn open_settings(
+    settings: Settings,
+    tab: AppTab,
+    cx: &mut TestAppContext,
+) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
+    let backend = FakeBackend::new(Loaded {
+        settings: settings.clone(),
+        ..Default::default()
+    });
+    let (_, app, backend, cx) = open_window_with(backend, cx);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(2000.)));
+    cx.update(|_, cx| {
+        app.settings.update(cx, |state, cx| {
+            state.set_loaded(settings, false, KvPairs::default());
+            cx.notify();
+        });
+        crate::pages::settings::state::show(|view| view.app_tab = tab, cx);
+        app.page.update(cx, |page, cx| {
+            *page = Page::Settings;
+            cx.notify();
+        });
+    });
+    settle(cx);
+    (app, backend, cx)
+}
+
+pub fn click(id: &'static str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.click(id, cx));
+    settle(cx);
+}
+
+/// Replaces the text of the field with this accessible name.
+pub fn type_over(name: &str, text: &str, cx: &mut VisualTestContext) {
+    let field = cx.update(|window, _| window.find_by_label(name).bounds());
+    cx.simulate_click(field.center(), Default::default());
+    settle(cx);
+    cx.simulate_keystrokes("secondary-a backspace");
+    cx.simulate_input(text);
+    settle(cx);
+}
+
+/// The titles of the toasts so far.
+pub fn toasts(app: &AppState, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| {
+        let toasts = app.toasts.read(cx);
+        toasts.iter().map(|toast| toast.title.to_string()).collect()
+    })
 }

@@ -2,20 +2,20 @@
 
 use super::state::Downloader;
 use crate::state::AppState;
-use crate::ui::alert::Alert;
 use crate::ui::checkbox::Checkbox;
 use crate::ui::dialog::{
     DialogHandle, dialog_close, dialog_description, dialog_header, dialog_popup, dialog_title,
     dialog_with,
 };
 use crate::ui::label::label;
-use crate::ui::radio_group::{RadioGroup, RadioItem};
+use crate::ui::radio_group::RadioGroup;
 use crate::ui::switch::Switch;
 use crate::ui::tabs::{Tab, Tabs};
 use crate::ui::theme::{UiTheme, primitives::text};
+use crate::widgets::notice::{notice, radio};
 use gpui_icons::LucideIcon;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, FontWeight, SharedString, Subscription, Window, div};
+use gpui_kit::{App, Context, Div, Entity, SharedString, Subscription, Window, div};
 use neodlp_core::downloader::model::{DownloadConfig, FileType};
 use neodlp_core::downloader::settings::DownloadSettings;
 use neodlp_core::logic::selection::{DownloadMode, Selection};
@@ -125,26 +125,6 @@ fn small_label(text: impl Into<SharedString>, cx: &App) -> Div {
         .line_height(theme.text(12.))
 }
 
-fn notice(id: &'static str, title: &'static str, description: &'static str, cx: &App) -> Alert {
-    let theme = UiTheme::read(cx);
-    Alert::new(id)
-        .icon(LucideIcon::CircleAlert)
-        .title(title)
-        .child(
-            text::xs(div(), theme)
-                .w_full()
-                .text_color(theme.colors.muted_foreground)
-                .child(description),
-        )
-}
-
-fn radio(id: String, value: &str, name: impl Into<SharedString>, cx: &App) -> RadioItem {
-    RadioItem::new(SharedString::from(id), value.to_owned())
-        .label(name)
-        .gap(UiTheme::read(cx).space(3.))
-        .font_weight(FontWeight::MEDIUM)
-}
-
 /// Radio buttons in a row, the first of which follows the settings.
 fn choices(
     id: &'static str,
@@ -214,6 +194,7 @@ fn options(downloader: &Entity<Downloader>, cx: &App) -> Div {
         .when(off, |options| {
             options.child(notice(
                 "options-unavailable",
+                LucideIcon::CircleAlert,
                 "Options Unavailable!",
                 "You cannot use these options when custom commands are enabled. To use these \
                  options, disable custom commands from Settings.",
@@ -334,6 +315,7 @@ fn custom_commands(downloader: &Entity<Downloader>, cx: &App) -> Div {
         .when(!on, |page| {
             page.child(notice(
                 "commands-unavailable",
+                LucideIcon::CircleAlert,
                 "Enable Custom Commands!",
                 "To run custom commands for downloads, please enable it from the Settings.",
                 cx,

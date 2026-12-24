@@ -5,6 +5,7 @@ use crate::backend::Backend;
 use crate::images::Images;
 use crate::pages::downloader::state::Downloader;
 use crate::pages::library::state::Library;
+use crate::pages::settings::state::SettingsView;
 use crate::settings::SettingsState;
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
 use neodlp_core::downloader::manager::{LogLevel, ProgressEvent};
@@ -28,6 +29,7 @@ const MAX_TOASTS: usize = 20;
 pub struct Environment {
     pub platform: Platform,
     pub flatpak: bool,
+    pub appimage: bool,
     pub version: &'static str,
 }
 
@@ -41,6 +43,7 @@ pub struct AppState {
     pub tools: Entity<Tools>,
     pub downloader: Entity<Downloader>,
     pub library: Entity<Library>,
+    pub settings_view: Entity<SettingsView>,
     pub toasts: Entity<Toasts>,
     pub page: Entity<Page>,
     pub sidebar: Entity<Sidebar>,
@@ -61,6 +64,7 @@ impl AppState {
             tools: cx.new(|_| Tools::default()),
             downloader: cx.new(|_| Downloader::default()),
             library: cx.new(|_| Library::default()),
+            settings_view: cx.new(|_| SettingsView::default()),
             toasts: cx.new(|_| Toasts::default()),
             page: cx.new(|_| Page::default()),
             sidebar: cx.new(|_| Sidebar { open: true }),

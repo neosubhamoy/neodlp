@@ -61,6 +61,7 @@ fn main() {
         let environment = Environment {
             platform: Platform::current(),
             flatpak,
+            appimage: std::env::var_os("APPIMAGE").is_some(),
             version: env!("CARGO_PKG_VERSION"),
         };
         AppState::install(Rc::new(backend), environment, cx);

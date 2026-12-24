@@ -1,6 +1,5 @@
 //! The main window: its frame, its title bar and the page inside.
 
-use crate::frame::footer::footer;
 use crate::frame::is_narrow;
 use crate::frame::logs::LogViewer;
 use crate::frame::navbar::navbar;
@@ -8,6 +7,7 @@ use crate::frame::sidebar::Sidebar;
 use crate::lifecycle;
 use crate::pages::downloader::DownloaderPage;
 use crate::pages::library::LibraryPage;
+use crate::pages::settings::SettingsPage;
 use crate::state::{AppState, Page, ToastKind};
 use crate::ui::theme::{UiTheme, follow_system};
 use crate::ui::toast::{Notice, ToastState};
@@ -119,6 +119,7 @@ pub struct MainWindow {
     logs: Entity<LogViewer>,
     downloader: Entity<DownloaderPage>,
     library: Entity<LibraryPage>,
+    settings: Entity<SettingsPage>,
     toasts: Entity<ToastState>,
     /// How many toasts were passed on to `toasts`.
     toasts_seen: usize,
@@ -156,6 +157,7 @@ impl MainWindow {
             logs: cx.new(LogViewer::new),
             downloader: cx.new(|cx| DownloaderPage::new(window, cx)),
             library: cx.new(LibraryPage::new),
+            settings: cx.new(|cx| SettingsPage::new(window, cx)),
             toasts: cx.new(ToastState::new),
             toasts_seen: 0,
             sidebar_over_page: false,
@@ -291,10 +293,10 @@ impl MainWindow {
             ))
     }
 
-    fn page(&self, page: Page, cx: &mut Context<Self>) -> Div {
+    fn page(&self, page: Page) -> Div {
         let content = div().relative().flex_1().min_h_0().w_full();
         match page {
-            Page::Settings => content.flex().flex_col().justify_end().child(footer(cx)),
+            Page::Settings => content.child(self.settings.clone()),
             Page::Downloader => content.child(self.downloader.clone()),
             Page::Library => content.child(self.library.clone()),
         }
@@ -477,7 +479,7 @@ impl Render for MainWindow {
                         move |window, cx| toggle(&(), window, cx),
                         cx,
                     ))
-                    .child(self.page(page, cx)),
+                    .child(self.page(page)),
             )
             .when(narrow && self.sidebar_over_page, |frame| {
                 frame.child(self.sidebar_over_page(&theme, cx))

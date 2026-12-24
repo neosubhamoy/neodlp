@@ -6,14 +6,13 @@ use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::card::{card, card_description, card_title};
 use crate::ui::theme::{UiTheme, primitives::focus, primitives::text, transition_value};
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
+use crate::widgets::logo::logo;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::{Button as BaseButton, Placement};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Div, FontWeight, Pixels, SharedString, TestSupportExt as _, Window, div,
-    linear_color_stop, linear_gradient, px, relative, rgb, svg,
+    App, Div, FontWeight, Pixels, SharedString, TestSupportExt as _, Window, div, px, relative,
 };
-use neodlp_core::settings::ColorScheme;
 
 const OPEN: Pixels = px(256.);
 const COLLAPSED: Pixels = px(48.);
@@ -115,7 +114,7 @@ fn header(shown: f32, app: &AppState, cx: &App) -> Div {
         .items_center()
         .gap(theme.space(2.))
         .p(theme.space(2.) + theme.space(2.) * shown)
-        .child(logo(app.settings.read(cx).values.color_scheme, cx))
+        .child(logo(theme.space(8.), cx))
         .child(
             div()
                 .flex_none()
@@ -132,33 +131,6 @@ fn header(shown: f32, app: &AppState, cx: &App) -> Div {
                         .text_size(theme.text(12.))
                         .child(format!("v{}", app.environment.version)),
                 ),
-        )
-}
-
-/// In the app's own colours, or those of the chosen scheme.
-fn logo(scheme: ColorScheme, cx: &App) -> Div {
-    let theme = UiTheme::read(cx);
-    let (from, to) = if scheme == ColorScheme::Default {
-        (rgb(0x4444FF), rgb(0xFF43D0))
-    } else {
-        (theme.colors.chart_5, theme.colors.chart_1)
-    };
-    div()
-        .flex_none()
-        .size(theme.space(8.))
-        .rounded(theme.radius.md)
-        .border_1()
-        .border_color(theme.colors.border)
-        .bg(linear_gradient(
-            135.,
-            linear_color_stop(from, 0.13),
-            linear_color_stop(to, 0.87),
-        ))
-        .child(
-            svg()
-                .path("icons/logo-arrow.svg")
-                .size_full()
-                .text_color(rgb(0xFAFAFA)),
         )
 }
 

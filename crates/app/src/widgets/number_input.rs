@@ -7,7 +7,10 @@ use crate::ui::theme::{
 };
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, EventEmitter, SharedString, Subscription, Window, div};
+use gpui_kit::{
+    App, ClickEvent, Context, ElementId, Entity, EventEmitter, SharedString, Subscription, Window,
+    div,
+};
 
 /// The user chose another number.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -134,53 +137,68 @@ impl NumberInput {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Down,
+    Up,
+}
+
+/// One of the buttons at the end of a number field.
+pub fn step_button(
+    id: impl Into<ElementId>,
+    step: Step,
+    blocked: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    theme: &UiTheme,
+) -> impl IntoElement {
+    let colors = theme.colors;
+    let (label, icon) = match step {
+        Step::Down => ("Decrement", LucideIcon::Minus),
+        Step::Up => ("Increment", LucideIcon::Plus),
+    };
+    gpui_kit::base::Button::new(id)
+        .accessibility_label(label)
+        .disabled(blocked)
+        .focusable(false)
+        .h_full()
+        .px(theme.space(2.))
+        .flex()
+        .items_center()
+        .border_l_1()
+        .border_color(colors.border)
+        .group("step")
+        .map(|button| disabled_style::interactive(button, blocked))
+        .when(!blocked, |button| {
+            button
+                .hover(move |style| style.bg(colors.muted))
+                .on_click(on_click)
+        })
+        .child(
+            lucide(icon)
+                .size(theme.space(3.5))
+                .text_color(colors.muted_foreground)
+                .when(!blocked, |icon| {
+                    icon.group_hover("step", move |style| style.text_color(colors.foreground))
+                }),
+        )
+}
+
 impl Render for NumberInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        let colors = theme.colors;
-        let button = |id: &'static str, label: &'static str, icon, by: f64, blocked: bool| {
-            let blocked = blocked || self.disabled;
-            gpui_kit::base::Button::new(id)
-                .accessibility_label(label)
-                .disabled(blocked)
-                .focusable(false)
-                .h_full()
-                .px(theme.space(2.))
-                .flex()
-                .items_center()
-                .border_l_1()
-                .border_color(colors.border)
-                .group("step")
-                .map(|button| disabled_style::interactive(button, blocked))
-                .when(!blocked, |button| {
-                    button
-                        .hover(move |style| style.bg(colors.muted))
-                        .on_click(cx.listener(move |this, _, window, cx| this.step(by, window, cx)))
-                })
-                .child(
-                    lucide(icon)
-                        .size(theme.space(3.5))
-                        .text_color(colors.muted_foreground)
-                        .when(!blocked, |icon| {
-                            icon.group_hover("step", move |style| {
-                                style.text_color(colors.foreground)
-                            })
-                        }),
-                )
-        };
-        let lower = button(
+        let lower = step_button(
             "lower",
-            "Decrement",
-            LucideIcon::Minus,
-            -1.,
-            self.value <= self.min,
+            Step::Down,
+            self.disabled || self.value <= self.min,
+            cx.listener(|this, _, window, cx| this.step(-1., window, cx)),
+            &theme,
         );
-        let raise = button(
+        let raise = step_button(
             "raise",
-            "Increment",
-            LucideIcon::Plus,
-            1.,
-            self.value >= self.max,
+            Step::Up,
+            self.disabled || self.value >= self.max,
+            cx.listener(|this, _, window, cx| this.step(1., window, cx)),
+            &theme,
         );
         let input = Input::new(&self.input)
             .aria_label(self.label.clone())

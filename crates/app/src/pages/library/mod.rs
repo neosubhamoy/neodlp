@@ -7,20 +7,21 @@ pub mod state;
 
 use super::{container_width, heading};
 use crate::state::{AppState, Page as AppPage};
-use crate::ui::alert_dialog::{alert_dialog_action, alert_dialog_cancel, alert_dialog_with};
+use crate::ui::alert_dialog::alert_dialog_with;
 use crate::ui::badge::Badge;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::checkbox::Checkbox;
-use crate::ui::dialog::{DialogHandle, dialog_description, dialog_popup, dialog_title};
+use crate::ui::dialog::DialogHandle;
 use crate::ui::label::label;
 use crate::ui::tabs::{Tab as TabItem, Tabs};
-use crate::ui::theme::{ThemeMode, UiTheme};
+use crate::ui::theme::UiTheme;
 use crate::widgets::empty::empty;
 use crate::widgets::pagination_bar::pagination_bar;
+use crate::widgets::question::question;
 use completed::{PER_PAGE, completed, completed_download};
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::LucideIcon;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, SharedString, Stateful, Subscription, Window, div};
+use gpui_kit::{App, Context, Div, Entity, Subscription, Window, div};
 use incomplete::incomplete_download;
 use neodlp_core::logic::library::is_completed;
 use neodlp_core::logic::paginate::Page;
@@ -217,26 +218,7 @@ impl LibraryPage {
             "remove-dialog",
             &self.remove_dialog,
             |_, cx| {
-                let theme = UiTheme::read(cx).clone();
-                let red = theme.colors.destructive;
-                let tint = if theme.mode == ThemeMode::Dark {
-                    0.2
-                } else {
-                    0.1
-                };
-                let icon = div()
-                    .size(theme.space(16.))
-                    .mb(theme.space(2.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme.radius.md)
-                    .bg(red.opacity(tint))
-                    .child(
-                        lucide(LucideIcon::Trash2)
-                            .size(theme.space(8.))
-                            .text_color(red),
-                    );
+                let theme = UiTheme::read(cx);
                 question(
                     "remove",
                     "Remove from library?",
@@ -244,7 +226,7 @@ impl LibraryPage {
                      delete the downloaded file by checking the box below. This action cannot be \
                      undone.",
                     if delete_files { "Delete" } else { "Remove" },
-                    Some(icon),
+                    Some(LucideIcon::Trash2),
                     Some(
                         div()
                             .mt(theme.space(1.))
@@ -272,51 +254,6 @@ impl LibraryPage {
             true
         })
     }
-}
-
-/// A small dialog with everything centered. Its buttons are `<id>-no` and `<id>-yes`.
-fn question(
-    id: &'static str,
-    title: &'static str,
-    text: &'static str,
-    yes: &'static str,
-    icon: Option<Div>,
-    extra: Option<Div>,
-    cx: &App,
-) -> Stateful<Div> {
-    let theme = UiTheme::read(cx);
-    let part = |name: &str| SharedString::from(format!("{id}-{name}"));
-    dialog_popup(part("popup"), title, cx)
-        .max_w(theme.space(80.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(theme.space(1.5))
-                .text_center()
-                .children(icon)
-                .child(
-                    dialog_title(part("title"), cx)
-                        .text_size(theme.text(18.))
-                        .line_height(theme.text(28.))
-                        .child(title),
-                )
-                .child(dialog_description(part("description"), cx).child(text))
-                .children(extra),
-        )
-        .child(
-            div()
-                .flex()
-                .gap(theme.space(2.))
-                .child(alert_dialog_cancel(part("no")).flex_1().child("Cancel"))
-                .child(
-                    alert_dialog_action(part("yes"))
-                        .variant(ButtonVariant::Destructive)
-                        .flex_1()
-                        .child(yes),
-                ),
-        )
 }
 
 fn count_badge(count: usize, cx: &App) -> Badge {

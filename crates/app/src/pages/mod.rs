@@ -2,6 +2,7 @@
 
 pub mod downloader;
 pub mod library;
+pub mod settings;
 
 use crate::ui::theme::{UiTheme, primitives::text};
 use gpui_kit::prelude::*;

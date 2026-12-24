@@ -110,8 +110,8 @@ fn link(
 mod tests {
     use crate::state::Page;
     use crate::testing::{open_window, settle};
-    use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{ScrollDelta, TestAppContext, point, px};
 
     #[gpui_kit::test]
     fn it_belongs_to_the_settings_and_links_to_the_project(cx: &mut TestAppContext) {
@@ -132,7 +132,12 @@ mod tests {
             ("homepage", "https://neodlp.neosubhamoy.com"),
             ("github", "https://github.com/neosubhamoy/neodlp"),
         ] {
-            cx.update(|window, cx| window.click(id, cx));
+            cx.update(|window, cx| {
+                let down = ScrollDelta::Pixels(point(px(0.), px(-5000.)));
+                window.scroll("settings-page", down, cx);
+                window.render_frame(cx);
+                window.click(id, cx);
+            });
             assert_eq!(cx.opened_url().as_deref(), Some(url));
         }
     }
