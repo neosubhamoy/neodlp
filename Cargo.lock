@@ -5652,6 +5652,7 @@ dependencies = [
 name = "neodlp-app"
 version = "0.4.5"
 dependencies = [
+ "fix-path-env",
  "futures",
  "gpui-kit",
  "gpui_platform",

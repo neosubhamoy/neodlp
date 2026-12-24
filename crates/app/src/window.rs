@@ -10,6 +10,7 @@ use gpui_kit::{
     WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, px, size, svg,
 };
 use neodlp_core::paths::{APP_ID, APP_NAME};
+use neodlp_core::settings::Theme;
 
 /// The title bar is ours except on macOS.
 const OWN_TITLE_BAR: bool = !cfg!(target_os = "macos");
@@ -39,6 +40,49 @@ pub fn options(bounds: Option<WindowBounds>, cx: &App) -> WindowOptions {
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(app_id.into()),
         ..Default::default()
+    }
+}
+
+/// Shown instead of the app when it can't start, e.g. because the database can't be opened.
+pub fn show_startup_error(error: String, cx: &mut App) {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(480.), px(220.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(APP_NAME.into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    let opening = cx.open_window(options, |_, cx| cx.new(|_| StartupError(error.into())));
+    cx.spawn(async move |cx| {
+        if let Err(e) = opening.await {
+            log::error!("Could not open the window: {e:#}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
+
+struct StartupError(SharedString);
+
+impl Render for StartupError {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::new(Theme::System, window.appearance());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_6()
+            .bg(palette.background)
+            .text_color(palette.foreground)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("NeoDLP can't start"),
+            )
+            .child(div().text_sm().child(self.0.clone()))
     }
 }
 

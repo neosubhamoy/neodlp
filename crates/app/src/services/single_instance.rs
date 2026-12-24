@@ -34,11 +34,14 @@ mod platform {
     use super::*;
 
     pub fn acquire(on_second_launch: impl Fn() + Send + 'static) -> io::Result<Option<Guard>> {
-        // Other users of this computer have their own NeoDLP.
-        let user =
-            std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
+        // Other users of this computer have their own NeoDLP. On macOS their folders differ already.
+        let user = if cfg!(windows) {
+            std::env::var("USERNAME").unwrap_or_default()
+        } else {
+            String::new()
+        };
         super::socket::acquire(
-            &format!("{}-{user}", neodlp_core::paths::APP_ID),
+            &format!("{}{user}", neodlp_core::paths::APP_ID),
             on_second_launch,
         )
     }

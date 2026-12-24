@@ -157,6 +157,32 @@ pub fn quit(cx: &mut App) {
     .detach();
 }
 
+#[cfg(target_os = "macos")]
+gpui_kit::actions!(neodlp, [QuitApp, CloseWindow]);
+
+/// macOS expects every app to have a menu, and its shortcuts come from there.
+#[cfg(target_os = "macos")]
+pub fn set_app_menu(cx: &mut App) {
+    use gpui_kit::{KeyBinding, Menu, MenuItem};
+    cx.on_action(|_: &QuitApp, cx| quit(cx));
+    cx.on_action(|_: &CloseWindow, cx| {
+        if let MainWindowState::Open(window) = cx.global::<Lifecycle>().window {
+            let _ = window.update(cx, |_, window, cx| {
+                before_closing(window, cx);
+                window.remove_window();
+            });
+        }
+    });
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", QuitApp, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+    ]);
+    cx.set_menus([
+        Menu::new(APP_NAME).items([MenuItem::action("Quit NeoDLP", QuitApp)]),
+        Menu::new("Window").items([MenuItem::action("Close Window", CloseWindow)]),
+    ]);
+}
+
 /// Serves the tray icon and later launches of the app.
 pub fn listen_to_desktop(
     mut requests: UnboundedReceiver<DesktopRequest>,

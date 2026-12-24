@@ -19,6 +19,7 @@ path = "src/main.rs"
 neodlp-core = { path = "../core" }
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+fix-path-env = { git = "https://github.com/tauri-apps/fix-path-env-rs" }
 futures = "0.3"
 log = "0.4"
 serde_json = "1"
