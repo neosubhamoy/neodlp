@@ -85,6 +85,25 @@ impl Number {
     }
 }
 
+/// The messages under the two sleep interval fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SleepIntervalErrors {
+    pub min: Option<String>,
+    pub max: Option<String>,
+}
+
+/// The sleep between downloads is a random time between the two.
+pub fn sleep_intervals(min: &str, max: &str) -> Result<(u32, u32), SleepIntervalErrors> {
+    match (MIN_SLEEP_INTERVAL.check(min), MAX_SLEEP_INTERVAL.check(max)) {
+        (Ok(min), Ok(max)) if min <= max => Ok((min, max)),
+        (Ok(_), Ok(_)) => Err(SleepIntervalErrors {
+            min: None,
+            max: Some("Maximum Sleep Interval must not be less than the minimum".into()),
+        }),
+        (min, max) => Err(SleepIntervalErrors { min: min.err(), max: max.err() }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +171,20 @@ mod tests {
         for low in ["", " ", "-5"] {
             assert_eq!(RATE_LIMIT.check(low), Err("Rate Limit must be at least 1024 bytes/s (1 KB/s)".into()));
         }
+    }
+
+    /// yt-dlp refuses to run with these the wrong way round.
+    #[test]
+    fn the_shortest_sleep_may_not_exceed_the_longest() {
+        assert_eq!(sleep_intervals("10", "20"), Ok((10, 20)));
+        assert_eq!(sleep_intervals("10", "10"), Ok((10, 10)));
+        let error = |min, max| sleep_intervals(min, max).unwrap_err();
+        let reversed = error("20", "10");
+        assert_eq!(reversed.min, None);
+        assert_eq!(reversed.max.as_deref(), Some("Maximum Sleep Interval must not be less than the minimum"));
+        let both = error("0", "abc");
+        assert_eq!(both.min.as_deref(), Some("Minimum Sleep Interval must be at least 1 second"));
+        assert_eq!(both.max.as_deref(), Some("Maximum Sleep Interval must be a valid number"));
+        assert_eq!(error("5000", "10").max, None, "the maximum is fine; the minimum has its own message");
     }
 }
