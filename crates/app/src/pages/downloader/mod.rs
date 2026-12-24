@@ -1,15 +1,19 @@
 //! Search for a URL, choose what to download of it, and start that.
 
+pub mod bottom_bar;
+pub mod configuration;
 pub mod options;
 pub mod playlist;
 pub mod search;
 pub mod state;
+pub mod trimmer;
 pub mod video;
 
 use super::container_width;
 use crate::state::AppState;
 use crate::ui::theme::{UiTheme, primitives::text};
 use crate::widgets::split::Split;
+use bottom_bar::BottomBar;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -30,6 +34,7 @@ const VIDEO_HEIGHT: Pixels = px(91.);
 pub struct DownloaderPage {
     downloader: Entity<Downloader>,
     search: Entity<SearchCard>,
+    bottom_bar: Entity<BottomBar>,
     /// What the scroll positions belong to.
     shown: Option<Found>,
     left: ScrollHandle,
@@ -45,6 +50,7 @@ impl DownloaderPage {
         Self {
             downloader,
             search: cx.new(|cx| SearchCard::new(window, cx)),
+            bottom_bar: cx.new(|cx| BottomBar::new(window, cx)),
             shown: None,
             left: ScrollHandle::new(),
             right: ScrollHandle::new(),
@@ -102,7 +108,7 @@ impl Render for DownloaderPage {
             .as_ref()
             .map(|found| self.panels(found, window, cx));
         let theme = UiTheme::read(cx);
-        div()
+        let page = div()
             .id("downloader-page")
             .size_full()
             .overflow_y_scroll()
@@ -117,7 +123,14 @@ impl Render for DownloaderPage {
                     .gap(theme.space(4.))
                     .child(self.search.clone())
                     .children(panels),
-            )
+            );
+        div()
+            .relative()
+            .size_full()
+            .child(page)
+            .when(self.shown.is_some(), |page| {
+                page.child(self.bottom_bar.clone())
+            })
     }
 }
 

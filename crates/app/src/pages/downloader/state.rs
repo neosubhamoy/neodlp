@@ -2,9 +2,9 @@
 //! outlives the window.
 
 use crate::state::{AppState, ToastKind};
-use gpui_kit::{Context, SharedString, Task};
+use gpui_kit::{App, Context, SharedString, Task};
 use neodlp_core::logic::media::Media;
-use neodlp_core::logic::selection::{Choices, Selection};
+use neodlp_core::logic::selection::{Choices, Selection, Summary};
 use neodlp_core::logic::validate;
 use std::rc::Rc;
 
@@ -41,6 +41,7 @@ pub struct Downloader {
     found: Option<Found>,
     selection: Selection,
     pub shares: Shares,
+    starting: Option<Task<()>>,
 }
 
 impl Downloader {
@@ -96,6 +97,44 @@ impl Downloader {
             None => items.push(position),
         }
         self.select(|selection| selection.choose_playlist_items(items), cx);
+    }
+
+    /// What the bottom bar says about the selection.
+    pub fn summary(&self, cx: &App) -> Option<Summary> {
+        let Found { media, choices } = self.found.as_ref()?;
+        let settings = AppState::get(cx).settings;
+        let settings = &settings.read(cx).values.downloads;
+        Some(Summary::new(media, choices, &self.selection, settings))
+    }
+
+    pub fn is_starting(&self) -> bool {
+        self.starting.is_some()
+    }
+
+    /// Starts downloading what is selected.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        let summary = self.summary(cx).filter(|summary| summary.can_start);
+        let Some((summary, found)) = summary.zip(self.found.as_ref()) else {
+            return;
+        };
+        if self.is_starting() {
+            return;
+        }
+        let params = summary.start_params(&found.media, &self.selection);
+        let answer = AppState::get(cx).backend.start_download(params);
+        self.starting = Some(cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.starting = None;
+                if let Err(e) = answer {
+                    log::error!("Could not start the download: {e}");
+                    let text = "There was an error initiating the download.";
+                    AppState::get(cx).toast(ToastKind::Error, "Failed to Start Download", text, cx);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     pub fn search(&mut self, cx: &mut Context<Self>) {
