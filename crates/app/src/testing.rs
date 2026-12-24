@@ -4,6 +4,7 @@ use crate::backend::{Backend, Loaded, Reply};
 use crate::state::Environment;
 use futures::FutureExt;
 use futures::channel::oneshot;
+use image::RgbaImage;
 use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
 use neodlp_core::kv::KvPairs;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
@@ -16,9 +17,11 @@ pub struct FakeBackend {
     pub loaded: RefCell<Result<Loaded, String>>,
     pub update: RefCell<Result<UpdateOutcome, String>>,
     pub registering: RefCell<Result<(), String>>,
+    pub thumbnail: RefCell<Result<RgbaImage, String>>,
     /// When set, loading or shutting down waits for it.
     pub hold_load: RefCell<Option<oneshot::Receiver<()>>>,
     pub hold_shutdown: RefCell<Option<oneshot::Receiver<()>>>,
+    pub hold_thumbnail: RefCell<Option<oneshot::Receiver<()>>>,
 }
 
 impl FakeBackend {
@@ -28,8 +31,10 @@ impl FakeBackend {
             loaded: RefCell::new(Ok(loaded)),
             update: RefCell::new(Ok(UpdateOutcome::Updated { elevated: false })),
             registering: RefCell::new(Ok(())),
+            thumbnail: RefCell::new(Ok(RgbaImage::new(16, 9))),
             hold_load: RefCell::default(),
             hold_shutdown: RefCell::default(),
+            hold_thumbnail: RefCell::default(),
         })
     }
 
@@ -99,6 +104,11 @@ impl Backend for FakeBackend {
             kv.linux_registered_version
         ));
         ready(Ok(kv)).boxed()
+    }
+
+    fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>> {
+        self.called(format!("thumbnail {url}"));
+        after(self.hold_thumbnail.take(), self.thumbnail.borrow().clone())
     }
 
     fn answer_extension(&self, answer: String) {

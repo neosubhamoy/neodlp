@@ -6,6 +6,8 @@ use gpui_kit::{
     SharedString, Styled, Window, relative,
 };
 
+use std::time::Duration;
+
 use super::theme::{UiTheme, locale::DirectionalStyled as _};
 
 #[derive(IntoElement)]
@@ -71,7 +73,7 @@ impl RenderOnce for Progress {
             root = root.accessibility_label(label);
         }
         let indicator = ProgressIndicator::new()
-            .w(relative(progress.unwrap_or(0.33)))
+            .w(relative(progress.unwrap_or(0.4)))
             .h_full()
             .rounded_full()
             .bg(theme.colors.primary);
@@ -79,12 +81,20 @@ impl RenderOnce for Progress {
             indicator
                 .with_animation(
                     (self.id, "indeterminate"),
-                    Animation::new(std::time::Duration::from_millis(1400)).repeat(),
-                    |bar, phase| bar.relative().left(relative(-0.33 + phase * 1.33)),
+                    Animation::new(Duration::from_secs(1)).repeat(),
+                    |bar, phase| {
+                        let (left, width) = sweep(phase);
+                        bar.relative().left(relative(left)).w(relative(width))
+                    },
                 )
                 .into_any_element()
         } else {
             indicator.into_any_element()
+        };
+        let track = if progress.is_none() {
+            theme.colors.primary.opacity(0.2)
+        } else {
+            theme.colors.muted
         };
         root.child(
             ProgressTrack::new()
@@ -95,7 +105,7 @@ impl RenderOnce for Progress {
                 .h(spacing * 1.5_f32)
                 .rounded_full()
                 .overflow_hidden()
-                .bg(theme.colors.muted)
+                .bg(track)
                 .child(indicator),
         )
     }
@@ -104,6 +114,17 @@ impl RenderOnce for Progress {
 impl gpui_kit::Styled for Progress {
     fn style(&mut self) -> &mut gpui_kit::StyleRefinement {
         &mut self.style
+    }
+}
+
+/// Where the indeterminate bar starts and how wide it is: it grows, then leaves to the right.
+fn sweep(phase: f32) -> (f32, f32) {
+    const GROWN: f32 = 0.4;
+    if phase < GROWN {
+        (0., phase)
+    } else {
+        let leaving = (phase - GROWN) / (1. - GROWN);
+        (leaving, 0.4 + 0.1 * leaving)
     }
 }
 
@@ -118,7 +139,15 @@ fn ratio(value: f64, min: f64, max: f64) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::ratio;
+    use super::{ratio, sweep};
+
+    #[test]
+    fn the_indeterminate_bar_grows_then_leaves() {
+        assert_eq!(sweep(0.), (0., 0.));
+        assert_eq!(sweep(0.4), (0., 0.4));
+        assert_eq!(sweep(1.), (1., 0.5));
+    }
+
     #[test]
     fn numeric_ranges_clamp_at_both_ends() {
         assert_eq!(ratio(-5., 10., 30.), 0.);

@@ -172,6 +172,29 @@ fn dialogs_are_448_wide(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn only_the_front_toast_can_be_closed_until_they_spread_out(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update(crate::theme::init);
+    let (toasts, cx) = cx.add_window_view(|_, cx| ToastState::new(cx));
+    toasts.update(cx, |toasts, cx| {
+        for id in ["back", "front"] {
+            toasts.push(id, Notice::info(id).persistent(), cx);
+        }
+    });
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.update(|window, cx| window.render_frame(cx));
+        }
+        cx.update(|window, _| window.find_all_by_label("Close notification").len())
+    };
+    assert_eq!(settle(cx), 1);
+    let front = cx.update(|window, _| window.find("front").bounds().center());
+    cx.simulate_mouse_move(front, None, Default::default());
+    assert_eq!(settle(cx), 2);
+}
+
+#[gpui_kit::test]
 fn toasts_are_356_wide_in_the_bottom_right_corner(cx: &mut TestAppContext) {
     cx.update(crate::theme::init);
     let (toasts, cx) = cx.add_window_view(|_, cx| ToastState::new(cx));

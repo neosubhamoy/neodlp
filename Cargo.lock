@@ -5678,6 +5678,7 @@ dependencies = [
  "gpui-kit",
  "gpui_platform",
  "gpuicn",
+ "image",
  "interprocess",
  "ksni",
  "log",

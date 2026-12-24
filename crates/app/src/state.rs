@@ -2,6 +2,7 @@
 //! the tray loses nothing. Views observe the entities they show.
 
 use crate::backend::Backend;
+use crate::images::Images;
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
 use neodlp_core::downloader::manager::{LogLevel, ProgressEvent};
 use neodlp_core::downloader::repo::DownloadState;
@@ -37,6 +38,7 @@ pub struct AppState {
     pub search: Entity<Search>,
     pub toasts: Entity<Toasts>,
     pub page: Entity<Page>,
+    pub images: Entity<Images>,
 }
 
 impl Global for AppState {}
@@ -54,6 +56,7 @@ impl AppState {
             search: cx.new(|_| Search::default()),
             toasts: cx.new(|_| Toasts::default()),
             page: cx.new(|_| Page::default()),
+            images: cx.new(|_| Images::default()),
         };
         cx.set_global(state.clone());
         state

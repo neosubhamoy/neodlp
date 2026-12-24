@@ -3,8 +3,10 @@
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use image::RgbaImage;
 use neodlp_core::app::Core;
 use neodlp_core::downloader::repo::DownloadState;
+use neodlp_core::images::Thumbnails;
 use neodlp_core::kv::KvPairs;
 use neodlp_core::logic::startup::download_paths;
 use neodlp_core::paths::AppPaths;
@@ -46,6 +48,8 @@ pub trait Backend: 'static {
         &self,
         change: Box<dyn FnOnce(&mut KvPairs) + Send>,
     ) -> Reply<Result<KvPairs, String>>;
+    /// Downloads a picture, or reads it from the cache.
+    fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>>;
     fn answer_extension(&self, answer: String);
     /// Pauses the downloads and ends the helper processes.
     fn shutdown(&self) -> Reply<()>;
@@ -57,6 +61,7 @@ pub struct CoreBackend {
     core: Core,
     runtime: Handle,
     downloads_dir: PathBuf,
+    thumbnails: Thumbnails,
     flatpak: bool,
 }
 
@@ -66,6 +71,7 @@ impl CoreBackend {
             core,
             runtime,
             downloads_dir: paths.downloads_dir.clone(),
+            thumbnails: Thumbnails::new(&paths.cache_dir),
             flatpak,
         }
     }
@@ -136,6 +142,11 @@ impl Backend for CoreBackend {
     ) -> Reply<Result<KvPairs, String>> {
         let core = self.core.clone();
         self.run(async move { core.kv.update(change).await.map_err(|e| e.to_string()) })
+    }
+
+    fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>> {
+        let (thumbnails, url) = (self.thumbnails.clone(), url.to_owned());
+        self.run(async move { thumbnails.get(&url).await })
     }
 
     fn answer_extension(&self, answer: String) {

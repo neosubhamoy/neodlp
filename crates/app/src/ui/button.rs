@@ -6,6 +6,7 @@
 
 use std::rc::Rc;
 
+use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce,
@@ -124,6 +125,8 @@ pub struct Button {
     style_with: Option<ButtonStyleHandler>,
     tint: Option<Rgba>,
     opens_menu: bool,
+    icon: Option<LucideIcon>,
+    icon_end: Option<LucideIcon>,
     children: Vec<AnyElement>,
 }
 
@@ -141,6 +144,8 @@ impl Button {
             style_with: None,
             tint: None,
             opens_menu: false,
+            icon: None,
+            icon_end: None,
             children: Vec::new(),
         }
     }
@@ -174,6 +179,18 @@ impl Button {
         let label = label.into();
         self.aria_label.get_or_insert_with(|| label.clone());
         self.children.push(label.into_any_element());
+        self
+    }
+
+    /// An icon before the content, in the color of the text.
+    pub fn icon(mut self, icon: LucideIcon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// The same after the content.
+    pub fn icon_end(mut self, icon: LucideIcon) -> Self {
+        self.icon_end = Some(icon);
         self
     }
 
@@ -227,7 +244,25 @@ impl RenderOnce for Button {
             (None, Some(tint)) => style_tinted_button(root, self.disabled, tint, size, &theme),
             (None, None) => style_button(root, self.disabled, variant, size, &theme),
         };
-        let mut root = super::theme::apply_style(root, &self.style).children(self.children);
+        // Icons don't take the color of the text around them by themselves.
+        let color = match self.style.text.color {
+            Some(color) => color,
+            None => text_color(variant, &theme).into(),
+        };
+        let icon_size = theme.space(match size {
+            ButtonSize::Xs | ButtonSize::IconXs => 3.,
+            _ => 4.,
+        });
+        let icon = |icon| {
+            lucide(icon)
+                .size(icon_size)
+                .flex_shrink_0()
+                .text_color(color)
+        };
+        let mut root = super::theme::apply_style(root, &self.style)
+            .children(self.icon.map(icon))
+            .children(self.children)
+            .children(self.icon_end.map(icon));
 
         if let Some(label) = self.aria_label {
             root = root.accessibility_label(label);
@@ -243,6 +278,18 @@ impl RenderOnce for Button {
         }
 
         root
+    }
+}
+
+fn text_color(variant: ButtonVariant, theme: &UiTheme) -> Rgba {
+    let colors = theme.colors;
+    match variant {
+        ButtonVariant::Default => colors.primary_foreground,
+        ButtonVariant::Outline | ButtonVariant::Ghost => colors.foreground,
+        ButtonVariant::Secondary => colors.secondary_foreground,
+        ButtonVariant::Destructive => colors.destructive,
+        ButtonVariant::Link => colors.link(),
+        ButtonVariant::Sidebar => colors.sidebar_foreground,
     }
 }
 
@@ -304,16 +351,13 @@ fn style_button_with<
             .when(!disabled, |base| base.hover(move |style| style.bg(hover)));
         return disabled_style::interactive(base, disabled);
     }
+    let base = base.text_color(text_color(variant, theme));
     let base = match variant {
-        ButtonVariant::Default => base
-            .bg(colors.primary)
-            .text_color(colors.primary_foreground)
-            .when(!disabled, |base| {
-                base.hover(move |style| style.bg(colors.primary.opacity(0.80)))
-            }),
+        ButtonVariant::Default => base.bg(colors.primary).when(!disabled, |base| {
+            base.hover(move |style| style.bg(colors.primary.opacity(0.80)))
+        }),
         ButtonVariant::Outline => control_shadow(base, theme)
             .bg(control_fill(theme))
-            .text_color(colors.foreground)
             .border_color(control.border)
             .when(!disabled, |base| {
                 base.hover(move |style| style.bg(control.hover).text_color(colors.foreground))
@@ -321,18 +365,15 @@ fn style_button_with<
         ButtonVariant::Secondary => {
             let hover = colors.secondary.blend(colors.foreground.opacity(0.05));
             base.bg(colors.secondary)
-                .text_color(colors.secondary_foreground)
                 .when(!disabled, |base| base.hover(move |style| style.bg(hover)))
         }
         ButtonVariant::Ghost => base
             .bg(colors.background.opacity(0.0))
-            .text_color(colors.foreground)
             .when(!disabled, |base| {
                 base.hover(move |style| style.bg(control.ghost_hover).text_color(colors.foreground))
             }),
         ButtonVariant::Destructive => base
             .bg(colors.destructive.opacity(if dark { 0.2 } else { 0.1 }))
-            .text_color(colors.destructive)
             .when(!disabled, |base| {
                 base.hover(move |style| {
                     style.bg(colors.destructive.opacity(if dark { 0.3 } else { 0.2 }))
@@ -340,11 +381,9 @@ fn style_button_with<
             }),
         ButtonVariant::Link => base
             .bg(colors.background.opacity(0.0))
-            .text_color(colors.link())
             .when(!disabled, |base| base.hover(|style| style.underline())),
         ButtonVariant::Sidebar => base
             .bg(colors.sidebar.opacity(0.0))
-            .text_color(colors.sidebar_foreground)
             .when(!disabled, |base| {
                 base.hover(move |style| {
                     style

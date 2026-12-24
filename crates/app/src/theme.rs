@@ -83,12 +83,16 @@ pub fn install(cx: &mut App) {
         let wanted = (values.theme, values.color_scheme);
         if wanted != shown {
             shown = wanted;
-            let (light, dark) = pair(wanted.1);
-            UiTheme::set_pair(cx, light, dark);
-            UiTheme::set_appearance(cx, appearance(wanted.0));
+            show(wanted.0, wanted.1, cx);
         }
     })
     .detach();
+}
+
+pub fn show(theme: Theme, scheme: ColorScheme, cx: &mut App) {
+    let (light, dark) = pair(scheme);
+    UiTheme::set_pair(cx, light, dark);
+    UiTheme::set_appearance(cx, appearance(theme));
 }
 
 fn appearance(theme: Theme) -> Appearance {

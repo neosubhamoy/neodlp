@@ -529,7 +529,10 @@ impl ToastState {
             .placement(placement.anchor())
             .focus_handle(part.focus.clone())
             .w(width);
+        let front = part.manager.visible(3).last().map(|(id, ..)| id.clone());
         for (id, notice, phase) in part.manager.visible(3) {
+            // Those behind it only show an edge until the stack spreads out.
+            let closable = part.layout.is_expanded() || front.as_ref() == Some(id);
             let dismiss = id.clone();
             let state = cx.entity().downgrade();
             let button = |key: &'static str,
@@ -653,7 +656,7 @@ impl ToastState {
                 .p(theme.space(4.))
                 .opacity(presence.progress)
                 .child(content)
-                .child(close);
+                .children(closable.then_some(close));
             stack = stack.item(id.clone(), toast);
         }
         stack
