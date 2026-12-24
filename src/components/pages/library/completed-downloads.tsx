@@ -40,6 +40,7 @@ import { invoke } from "@tauri-apps/api/core";
 import * as fs from "@tauri-apps/plugin-fs";
 import { dirname } from "@tauri-apps/api/path";
 import { DownloadState } from "@/types/download";
+import { ownsFolder } from "@/lib/download-files";
 import { cancelDownload } from "@/services/downloads";
 import {
 	AlertDialog,
@@ -119,13 +120,8 @@ export function CompletedDownload({ state }: CompletedDownloadProps) {
 		delete_file: boolean,
 	) => {
 		if (delete_file && downloadState.filepath) {
-			const isMultiplePlaylistItems =
-				downloadState.playlist_id !== null &&
-				downloadState.playlist_indices !== null &&
-				downloadState.playlist_indices.includes(",");
-
-			if (isMultiplePlaylistItems) {
-				const dirPath = await dirname(downloadState.filepath);
+			const dirPath = await dirname(downloadState.filepath);
+			if (ownsFolder(downloadState, dirPath)) {
 				try {
 					if (await fs.exists(dirPath)) {
 						await fs.remove(dirPath, { recursive: true });
