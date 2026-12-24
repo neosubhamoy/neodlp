@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -463,6 +464,22 @@ impl<R: Runner, E: Events> Manager<R, E> {
             deleting.await.map_err(|e| e.to_string())?.map_err(|e| format!("Could not delete the files: {e}"))?;
         }
         self.cancel_download(id).await
+    }
+
+    /// Deletes the partial files of downloads that were paused, canceled or failed. Paused ones
+    /// then start over. Returns how many there were.
+    pub async fn clean_temporary(&self) -> Result<usize, String> {
+        // Keeps a waiting download from starting in the meantime.
+        let _queue = self.inner.queue_lock.lock().await;
+        if !self.inner.jobs.lock().unwrap().is_empty() {
+            return Err("Downloads are still running".into());
+        }
+        let temp_dir = self.inner.paths.lock().unwrap().temp_dir.clone();
+        if temp_dir.is_empty() {
+            return Err("The download folders aren't known yet".into());
+        }
+        let cleaning = tokio::task::spawn_blocking(move || files::clean(Path::new(&temp_dir)));
+        cleaning.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
     }
 
     /// Startup: downloads a previous run left mid-flight become paused; queued ones start.
@@ -1637,6 +1654,28 @@ mod tests {
         eventually("row to be deleted", || async { h.repo.fetch_by_id(&a).await.unwrap().is_none() }).await;
         assert_eq!(h.runner.killed(), [pa]);
         assert_eq!(h.events.removed(), [a]);
+    }
+
+    #[tokio::test]
+    async fn partial_files_are_only_cleaned_when_nothing_runs() {
+        let h = unconfigured_harness(1).await;
+        assert!(h.manager.clean_temporary().await.is_err(), "the folder isn't known");
+        let folder = tempfile::tempdir().unwrap();
+        let temp_dir = folder.path().to_string_lossy().into_owned();
+        h.manager.set_paths(Paths { temp_dir, download_dir: "/home/me/NeoDLP".into() });
+        let partial = folder.path().join("a.mp4.part");
+        std::fs::write(&partial, "").unwrap();
+
+        h.runner.add_metadata("https://x/a", video_json("a1", "a"));
+        let a = h.manager.start_download(params("https://x/a")).await.unwrap();
+        wait_spawn(&h, "https://x/a", 1).await;
+        assert!(h.manager.clean_temporary().await.is_err());
+        assert!(partial.exists());
+
+        h.manager.cancel_download(&a).await.unwrap();
+        eventually("the download to stop", || async { h.manager.running_count() == 0 }).await;
+        assert_eq!(h.manager.clean_temporary().await, Ok(1));
+        assert!(!partial.exists() && folder.path().exists());
     }
 
     #[tokio::test]

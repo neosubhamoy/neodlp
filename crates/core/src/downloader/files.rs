@@ -41,10 +41,61 @@ pub fn delete(download: &DownloadState) -> Result<()> {
     }
 }
 
+/// Empties the app's own folder for unfinished files and returns how many things were in it.
+pub fn clean(temp_dir: &Path) -> Result<usize> {
+    let entries = match std::fs::read_dir(temp_dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
+        entries => entries?,
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        // Doesn't follow links, so those are removed like files.
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+        removed += 1;
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn cleaning_empties_the_folder_but_keeps_it() {
+        let root = tempfile::tempdir().unwrap();
+        let temp = root.path().join("downloads");
+        assert_eq!(clean(&temp).unwrap(), 0, "nothing was downloaded yet");
+        fs::create_dir_all(temp.join("List[01ID]")).unwrap();
+        for file in ["a.mp4.part", "List[01ID]/b.f137.mp4.part"] {
+            fs::write(temp.join(file), "").unwrap();
+        }
+        fs::write(root.path().join("mine.txt"), "").unwrap();
+        assert_eq!(clean(&temp).unwrap(), 2);
+        assert!(temp.exists() && fs::read_dir(&temp).unwrap().next().is_none());
+        assert_eq!(clean(&temp).unwrap(), 0);
+        assert!(root.path().join("mine.txt").exists());
+    }
+
+    /// Someone may have moved it to a bigger disk.
+    #[cfg(unix)]
+    #[test]
+    fn cleaning_removes_links_but_not_what_they_point_to() {
+        let root = tempfile::tempdir().unwrap();
+        let (temp, videos) = (root.path().join("downloads"), root.path().join("videos"));
+        for folder in [&temp, &videos] {
+            fs::create_dir(folder).unwrap();
+        }
+        fs::write(videos.join("mine.mp4"), "").unwrap();
+        std::os::unix::fs::symlink(&videos, temp.join("link")).unwrap();
+        assert_eq!(clean(&temp).unwrap(), 1);
+        assert!(videos.join("mine.mp4").exists());
+    }
 
     fn download(file: &Path, indices: Option<&str>, command: Option<&str>) -> DownloadState {
         let mut download = DownloadState::default();

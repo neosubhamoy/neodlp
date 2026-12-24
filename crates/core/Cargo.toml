@@ -17,6 +17,7 @@ futures-util = "0.3"
 tokio-tungstenite = "*"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 log = { version = "0.4", features = ["std"] }
+open = "5.4"
 regex = "1"
 reqwest = "0.13"
 shell-words = "1"

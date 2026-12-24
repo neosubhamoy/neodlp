@@ -9,6 +9,7 @@ pub mod media;
 pub mod paginate;
 pub mod registration;
 pub mod selection;
+pub mod sponsorblock;
 pub mod startup;
 pub mod validate;
 pub mod ytdlp_update;

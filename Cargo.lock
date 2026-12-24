@@ -5702,6 +5702,7 @@ dependencies = [
  "indexmap 2.15.0",
  "libc",
  "log",
+ "open",
  "regex",
  "reqwest",
  "serde",

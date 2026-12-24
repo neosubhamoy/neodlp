@@ -3,7 +3,7 @@
 use crate::stored::from_stored;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CustomCommand {
     pub id: String,
@@ -11,7 +11,7 @@ pub struct CustomCommand {
     pub args: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DownloadSettings {
     pub max_parallel_downloads: u32,

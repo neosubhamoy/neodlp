@@ -9,6 +9,7 @@ pub mod extension;
 pub mod images;
 pub mod kv;
 pub mod lifetime;
+pub mod links;
 pub mod logic;
 pub mod logs;
 pub mod migrations;

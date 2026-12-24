@@ -125,9 +125,10 @@ impl Core {
     /// elsewhere.
     pub async fn reset_settings(&self) -> Result<(), String> {
         self.settings.reset().await.map_err(|e| e.to_string())?;
-        self.extension.reset().await?;
-        // PO tokens are off by default, so this stops the server.
-        self.sync_pot().await
+        let extension = self.extension.reset().await;
+        // PO tokens are off by default, so this stops the server. It must, whatever went wrong before.
+        self.sync_pot().await?;
+        extension.map(|_| ())
     }
 
     /// Pauses every download and ends the helper processes, which would outlive the app.
@@ -237,6 +238,31 @@ mod tests {
         assert_eq!(core.extension.config().await.port, Config::default().port);
         assert!(!core.pot.status().running);
         assert_eq!(core.kv.load().await.unwrap().ytdlp_update_last_check, Some(1));
+    }
+
+    /// The settings are gone by then, so the PO-token server has to follow them.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_reset_goes_on_when_the_extension_config_cannot_be_saved() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _events) = core(dir.path(), false).await;
+        core.extension.stop().await.unwrap();
+        // Stands in for the server: it only has to keep running.
+        let server = dir.path().join("bin/neodlp-pot");
+        std::fs::create_dir(server.parent().unwrap()).unwrap();
+        std::fs::write(&server, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+        core.settings.update(|s| s.downloads.use_potoken = true).await.unwrap();
+        core.sync_pot().await.unwrap();
+        assert!(core.pot.status().pid.is_some());
+
+        let config = dir.path().join("msghost-config.json");
+        std::fs::remove_file(&config).unwrap();
+        std::fs::create_dir(&config).unwrap();
+        assert!(core.reset_settings().await.is_err());
+        assert!(core.settings.is_empty().await.unwrap());
+        assert_eq!(core.pot.status().pid, None);
     }
 
     #[cfg(target_os = "linux")]

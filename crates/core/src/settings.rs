@@ -29,7 +29,7 @@ pub enum ColorScheme {
 }
 
 /// Field names are the keys in the database.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// The ones that affect yt-dlp.
