@@ -7,6 +7,7 @@ pub mod downloader;
 pub mod events;
 pub mod extension;
 pub mod lifetime;
+pub mod logic;
 pub mod migrations;
 pub mod sidecar;
 pub mod tools;
