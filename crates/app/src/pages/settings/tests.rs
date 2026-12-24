@@ -627,7 +627,8 @@ fn a_reset_is_confirmed_and_empties_the_forms(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn ytdlp_is_updated_by_hand_unless_it_does_so_itself(cx: &mut TestAppContext) {
-    let (app, backend, cx) = open_settings(Settings::default(), AppTab::General, cx);
+    let start = with(|s| s.ytdlp_auto_update = true);
+    let (app, backend, cx) = open_settings(start, AppTab::General, cx);
     assert!(is_disabled("update-ytdlp", cx));
     click("ytdlp-auto-update", cx);
     assert_eq!(backend.saved(), ["ytdlp_auto_update=false"]);

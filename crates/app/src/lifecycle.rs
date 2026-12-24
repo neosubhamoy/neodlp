@@ -425,6 +425,11 @@ mod tests {
     fn loaded() -> Loaded {
         Loaded {
             uses_defaults: true,
+            // The default depends on the platform.
+            settings: neodlp_core::settings::Settings {
+                ytdlp_auto_update: true,
+                ..Default::default()
+            },
             downloads: vec![download("a", "paused")],
             // Nothing to do at launch unless a test says so.
             kv: KvPairs {

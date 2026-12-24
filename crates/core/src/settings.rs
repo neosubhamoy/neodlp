@@ -1,7 +1,9 @@
 //! Every setting of the app, with its default.
 
 pub use crate::downloader::settings::{CustomCommand, DownloadSettings};
+use crate::sidecar::is_flatpak;
 use crate::stored::{Store, Table};
+use crate::tools::ytdlp::Platform;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
@@ -48,12 +50,17 @@ pub struct Settings {
     pub websocket_port: u16,
 }
 
+/// On Linux an update asks for the password, except under Flatpak, which has a copy of its own.
+fn updates_ytdlp_by_default(platform: Platform, flatpak: bool) -> bool {
+    platform != Platform::Linux || flatpak
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             downloads: DownloadSettings::default(),
             ytdlp_update_channel: "nightly".into(),
-            ytdlp_auto_update: true,
+            ytdlp_auto_update: updates_ytdlp_by_default(Platform::current(), is_flatpak()),
             theme: Theme::default(),
             color_scheme: ColorScheme::default(),
             download_dir: String::new(),
@@ -82,8 +89,8 @@ mod tests {
     /// database only holds what they changed.
     #[test]
     fn the_defaults_are_those_of_earlier_versions() {
-        let expected: serde_json::Value = serde_json::from_str(r#"{
-            "ytdlp_update_channel": "nightly", "ytdlp_auto_update": true, "theme": "system",
+        let mut expected: serde_json::Value = serde_json::from_str(r#"{
+            "ytdlp_update_channel": "nightly", "theme": "system",
             "color_scheme": "default", "download_dir": "", "prefer_video_over_playlist": true,
             "strict_downloadablity_check": false, "max_parallel_downloads": 2, "max_retries": 5,
             "use_proxy": false, "proxy_url": "", "use_rate_limit": false, "rate_limit": 1048576.0,
@@ -104,7 +111,16 @@ mod tests {
             "windows_filenames": true, "restrict_filenames": true, "unique_filenames": true,
             "quit_on_close": false, "websocket_port": 53511
         }"#).unwrap();
+        expected["ytdlp_auto_update"] = updates_ytdlp_by_default(Platform::current(), is_flatpak()).into();
         assert_eq!(to_value(Settings::default()).unwrap(), expected);
+    }
+
+    #[test]
+    fn ytdlp_is_only_updated_by_itself_where_that_needs_no_password() {
+        assert!(updates_ytdlp_by_default(Platform::Windows, false));
+        assert!(updates_ytdlp_by_default(Platform::MacOs, false));
+        assert!(updates_ytdlp_by_default(Platform::Linux, true));
+        assert!(!updates_ytdlp_by_default(Platform::Linux, false));
     }
 
     #[test]

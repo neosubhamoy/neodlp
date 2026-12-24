@@ -8,6 +8,14 @@ export interface UpdateReport {
 	recordCheck: boolean;
 }
 
+/**
+ * On Linux an update asks for the password, except under Flatpak, which has a copy of its own.
+ * Must match `updates_ytdlp_by_default` in crates/core/src/settings.rs.
+ */
+export function updatesYtDlpByDefault(platform: string, isFlatpak: boolean) {
+	return platform !== "linux" || isFlatpak;
+}
+
 /** What to tell the user about a yt-dlp update attempt. */
 export function describeUpdateOutcome(outcome: UpdateOutcome): UpdateReport {
 	switch (outcome.status) {

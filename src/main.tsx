@@ -2,7 +2,11 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
+import { platform } from "@tauri-apps/plugin-os";
 import { routeTree } from "@/routeTree.gen";
+import { updatesYtDlpByDefault } from "@/lib/ytdlp-update";
+import { setYtDlpAutoUpdateDefault } from "@/services/store";
 import "@/styles/global.css";
 
 const queryClient = new QueryClient({
@@ -35,10 +39,17 @@ declare module "@tanstack/react-router" {
 	}
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-	<React.StrictMode>
-		<QueryClientProvider client={queryClient}>
-			<RouterProvider router={router} />
-		</QueryClientProvider>
-	</React.StrictMode>,
-);
+async function start() {
+	const isFlatpak = await invoke<boolean>("is_flatpak").catch(() => false);
+	setYtDlpAutoUpdateDefault(updatesYtDlpByDefault(platform(), isFlatpak));
+
+	ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+		<React.StrictMode>
+			<QueryClientProvider client={queryClient}>
+				<RouterProvider router={router} />
+			</QueryClientProvider>
+		</React.StrictMode>,
+	);
+}
+
+start();
