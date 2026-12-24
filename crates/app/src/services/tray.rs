@@ -137,6 +137,7 @@ mod linux {
 mod other {
     use super::*;
     use neodlp_core::paths::APP_NAME;
+    use std::sync::Arc;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
     use tray_icon::{
         Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
@@ -162,13 +163,13 @@ mod other {
             let menu = Menu::with_items(&[&show, &quit])?;
             let (show, quit) = (show.id().clone(), quit.id().clone());
             let sender = requests.clone();
-            MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
                 if event.id == show {
                     let _ = sender.unbounded_send(DesktopRequest::Show);
                 } else if event.id == quit {
                     let _ = sender.unbounded_send(DesktopRequest::Quit);
                 }
-            }));
+            })));
             TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
                 if let TrayIconEvent::Click {
                     button: MouseButton::Left,
