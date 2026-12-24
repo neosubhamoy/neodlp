@@ -127,6 +127,21 @@ impl Backend for Pictures {
     fn update_kv(&self, _: Box<dyn FnOnce(&mut KvPairs) + Send>) -> Reply<Result<KvPairs, String>> {
         unimplemented!()
     }
+    fn pause_download(&self, _: &str) -> Reply<Result<(), String>> {
+        std::future::ready(Ok(())).boxed()
+    }
+    fn resume_download(&self, _: &str) -> Reply<Result<(), String>> {
+        std::future::ready(Ok(())).boxed()
+    }
+    fn cancel_download(&self, _: &str) -> Reply<Result<(), String>> {
+        std::future::ready(Ok(())).boxed()
+    }
+    fn remove_download(&self, _: &str, _: bool) -> Reply<Result<(), String>> {
+        std::future::ready(Ok(())).boxed()
+    }
+    fn file_exists(&self, _: &std::path::Path) -> Reply<bool> {
+        std::future::ready(false).boxed()
+    }
     fn answer_extension(&self, _: String) {
         unimplemented!()
     }

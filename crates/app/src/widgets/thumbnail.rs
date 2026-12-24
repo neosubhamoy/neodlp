@@ -19,6 +19,7 @@ pub struct Thumbnail {
     url: SharedString,
     size: ImageSize,
     radius: Option<Pixels>,
+    fit: ObjectFit,
     style: StyleRefinement,
 }
 
@@ -33,6 +34,7 @@ impl Thumbnail {
             url: url.map(Into::into).unwrap_or_default(),
             size,
             radius: None,
+            fit: ObjectFit::Contain,
             style: StyleRefinement::default(),
         }
     }
@@ -40,6 +42,12 @@ impl Thumbnail {
     /// How round the corners are, instead of a little.
     pub fn radius(mut self, radius: Pixels) -> Self {
         self.radius = Some(radius);
+        self
+    }
+
+    /// Fills the frame, even if that cuts something off.
+    pub fn cover(mut self) -> Self {
+        self.fit = ObjectFit::Cover;
         self
     }
 }
@@ -69,7 +77,7 @@ impl RenderOnce for Thumbnail {
                 .absolute()
                 .size_full()
                 .rounded(radius)
-                .object_fit(ObjectFit::Contain)
+                .object_fit(self.fit)
                 .id(part("picture"))
                 .test_support()
                 .into_any_element(),

@@ -4,11 +4,13 @@
 use crate::backend::Backend;
 use crate::images::Images;
 use crate::pages::downloader::state::Downloader;
+use crate::pages::library::state::Library;
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
 use neodlp_core::downloader::manager::{LogLevel, ProgressEvent};
 use neodlp_core::downloader::repo::DownloadState;
 use neodlp_core::kv::KvPairs;
 use neodlp_core::logic::events::{Download, Downloads, Finished};
+use neodlp_core::logic::library::is_ongoing;
 use neodlp_core::settings::Settings;
 use neodlp_core::tools::pot::PotStatus;
 use neodlp_core::tools::ytdlp::Platform;
@@ -39,6 +41,7 @@ pub struct AppState {
     pub logs: Entity<Logs>,
     pub tools: Entity<Tools>,
     pub downloader: Entity<Downloader>,
+    pub library: Entity<Library>,
     pub toasts: Entity<Toasts>,
     pub page: Entity<Page>,
     pub sidebar: Entity<Sidebar>,
@@ -58,6 +61,7 @@ impl AppState {
             logs: cx.new(|_| Logs::default()),
             tools: cx.new(|_| Tools::default()),
             downloader: cx.new(|_| Downloader::default()),
+            library: cx.new(|_| Library::default()),
             toasts: cx.new(|_| Toasts::default()),
             page: cx.new(|_| Page::default()),
             sidebar: cx.new(|_| Sidebar { open: true }),
@@ -133,10 +137,7 @@ impl DownloadList {
 
     /// How many are running or waiting to.
     pub fn ongoing(&self) -> usize {
-        let ongoing = ["starting", "downloading", "queued"];
-        self.iter()
-            .filter(|download| ongoing.contains(&download.record.download_status.as_str()))
-            .count()
+        self.iter().filter(|download| is_ongoing(download)).count()
     }
 
     pub fn get(&self, id: &str) -> Option<&Download> {

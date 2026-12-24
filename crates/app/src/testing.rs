@@ -1,12 +1,13 @@
 //! A backend that only records what it is asked to do.
 
 use crate::backend::{Backend, Loaded, Reply};
-use crate::state::{AppState, Environment};
+use crate::pages::library::state::Show;
+use crate::state::{AppState, Environment, Page};
 use crate::window::MainWindow;
 use futures::FutureExt;
 use futures::channel::oneshot;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 use image::RgbaImage;
 use neodlp_core::downloader::manager::StartParams;
 use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
@@ -14,8 +15,9 @@ use neodlp_core::kv::KvPairs;
 use neodlp_core::logic::media::Media;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::ready;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -29,6 +31,10 @@ pub struct FakeBackend {
     pub starting: RefCell<Result<String, String>>,
     /// What `start_download` was called with.
     pub started: RefCell<Vec<StartParams>>,
+    /// To pausing, resuming, canceling and removing.
+    pub answer: RefCell<Result<(), String>>,
+    pub file_exists: Cell<bool>,
+    pub hold_answer: RefCell<Option<oneshot::Receiver<()>>>,
     /// When set, loading or shutting down waits for it.
     pub hold_load: RefCell<Option<oneshot::Receiver<()>>>,
     pub hold_shutdown: RefCell<Option<oneshot::Receiver<()>>>,
@@ -48,6 +54,9 @@ impl FakeBackend {
             metadata: RefCell::new(Ok(Media::default())),
             starting: RefCell::new(Ok("id".into())),
             started: RefCell::default(),
+            answer: RefCell::new(Ok(())),
+            file_exists: Cell::new(true),
+            hold_answer: RefCell::default(),
             hold_metadata: RefCell::default(),
             hold_start: RefCell::default(),
             hold_load: RefCell::default(),
@@ -58,6 +67,11 @@ impl FakeBackend {
 
     pub fn calls(&self) -> Vec<String> {
         self.calls.borrow().clone()
+    }
+
+    fn asked(&self, call: String) -> Reply<Result<(), String>> {
+        self.called(call);
+        after(self.hold_answer.take(), self.answer.borrow().clone())
     }
 
     fn called(&self, call: impl Into<String>) {
@@ -142,6 +156,30 @@ impl Backend for FakeBackend {
         self.called("start_download");
         self.started.borrow_mut().push(params);
         after(self.hold_start.take(), self.starting.borrow().clone())
+    }
+
+    fn pause_download(&self, id: &str) -> Reply<Result<(), String>> {
+        self.asked(format!("pause_download {id}"))
+    }
+
+    fn resume_download(&self, id: &str) -> Reply<Result<(), String>> {
+        self.asked(format!("resume_download {id}"))
+    }
+
+    fn cancel_download(&self, id: &str) -> Reply<Result<(), String>> {
+        self.asked(format!("cancel_download {id}"))
+    }
+
+    fn remove_download(&self, id: &str, delete_files: bool) -> Reply<Result<(), String>> {
+        self.asked(format!("remove_download {id} delete={delete_files}"))
+    }
+
+    fn file_exists(&self, _: &Path) -> Reply<bool> {
+        ready(self.file_exists.get()).boxed()
+    }
+
+    fn show_file(&self, path: &Path, show: Show, _: &App) {
+        self.called(format!("show {show:?} {}", path.display()));
     }
 
     fn answer_extension(&self, answer: String) {
@@ -290,6 +328,27 @@ pub fn open_found(
         app.downloader.update(cx, |downloader, cx| {
             downloader.request("https://example.com/v", cx)
         })
+    });
+    settle(cx);
+    (app, backend, cx)
+}
+
+/// The library with these downloads, in a window high enough to see them.
+pub fn open_library(
+    downloads: Vec<DownloadState>,
+    cx: &mut TestAppContext,
+) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
+    let (_, app, backend, cx) = open_window_with(FakeBackend::new(Loaded::default()), cx);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(2000.)));
+    cx.update(|_, cx| {
+        app.downloads.update(cx, |list, cx| {
+            list.set_loaded(downloads);
+            cx.notify();
+        });
+        app.page.update(cx, |page, cx| {
+            *page = Page::Library;
+            cx.notify();
+        });
     });
     settle(cx);
     (app, backend, cx)

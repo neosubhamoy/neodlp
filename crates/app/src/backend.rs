@@ -1,8 +1,10 @@
 //! What the UI asks of `neodlp-core`. Tests replace it with a fake, so they need no database, no
 //! network and no yt-dlp.
 
+use crate::pages::library::state::Show;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use gpui_kit::App;
 use image::RgbaImage;
 use neodlp_core::app::Core;
 use neodlp_core::downloader::manager::{MetadataParams, StartParams};
@@ -14,7 +16,7 @@ use neodlp_core::logic::startup::download_paths;
 use neodlp_core::paths::AppPaths;
 use neodlp_core::settings::Settings;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::runtime::Handle;
 
@@ -57,6 +59,20 @@ pub trait Backend: 'static {
     fn cancel_metadata_fetch(&self);
     /// Starts a download or queues it, and returns its id.
     fn start_download(&self, params: StartParams) -> Reply<Result<String, String>>;
+    fn pause_download(&self, id: &str) -> Reply<Result<(), String>>;
+    /// Also starts a failed one again.
+    fn resume_download(&self, id: &str) -> Reply<Result<(), String>>;
+    fn cancel_download(&self, id: &str) -> Reply<Result<(), String>>;
+    /// Takes a finished download off the list. It stays if its files can't be deleted.
+    fn remove_download(&self, id: &str, delete_files: bool) -> Reply<Result<(), String>>;
+    fn file_exists(&self, path: &Path) -> Reply<bool>;
+    /// Passes the file on to another program. GPUI's platform for tests can't do that.
+    fn show_file(&self, path: &Path, show: Show, cx: &App) {
+        match show {
+            Show::File => cx.open_with_system(path),
+            Show::Folder => cx.reveal_path(path),
+        }
+    }
     fn answer_extension(&self, answer: String);
     /// Pauses the downloads and ends the helper processes.
     fn shutdown(&self) -> Reply<()>;
@@ -177,6 +193,31 @@ impl Backend for CoreBackend {
     fn start_download(&self, params: StartParams) -> Reply<Result<String, String>> {
         let core = self.core.clone();
         self.run(async move { core.downloads.start_download(params).await })
+    }
+
+    fn pause_download(&self, id: &str) -> Reply<Result<(), String>> {
+        let (core, id) = (self.core.clone(), id.to_owned());
+        self.run(async move { core.downloads.pause_download(&id).await })
+    }
+
+    fn resume_download(&self, id: &str) -> Reply<Result<(), String>> {
+        let (core, id) = (self.core.clone(), id.to_owned());
+        self.run(async move { core.downloads.resume_download(&id).await })
+    }
+
+    fn cancel_download(&self, id: &str) -> Reply<Result<(), String>> {
+        let (core, id) = (self.core.clone(), id.to_owned());
+        self.run(async move { core.downloads.cancel_download(&id).await })
+    }
+
+    fn remove_download(&self, id: &str, delete_files: bool) -> Reply<Result<(), String>> {
+        let (core, id) = (self.core.clone(), id.to_owned());
+        self.run(async move { core.downloads.remove_download(&id, delete_files).await })
+    }
+
+    fn file_exists(&self, path: &Path) -> Reply<bool> {
+        let path = path.to_owned();
+        self.run(async move { tokio::fs::try_exists(path).await.unwrap_or(false) })
     }
 
     fn answer_extension(&self, answer: String) {

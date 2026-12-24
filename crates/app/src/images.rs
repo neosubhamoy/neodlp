@@ -3,6 +3,7 @@
 use crate::state::AppState;
 use gpui_kit::{App, AppContext as _, Context, RenderImage};
 use image::{Frame, RgbaImage, imageops};
+use neodlp_core::images::{StackLayer, stacked};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,7 +17,11 @@ const UNUSED: Duration = Duration::from_secs(30);
 pub enum ImageSize {
     /// For lists, up to 160 px wide.
     Small,
+    /// For cards, up to 320 px wide.
+    Medium,
     Full,
+    /// Behind the picture of a playlist in the library.
+    Stacked(StackLayer),
 }
 
 #[derive(Debug, Clone)]
@@ -115,9 +120,18 @@ impl Images {
 }
 
 fn prepare(mut image: RgbaImage, size: ImageSize) -> (Arc<RenderImage>, usize) {
-    const SMALL: u32 = 320;
-    if size == ImageSize::Small && image.width().max(image.height()) > SMALL {
-        let scale = SMALL as f32 / image.width().max(image.height()) as f32;
+    // Twice what is needed, for high-resolution screens.
+    let limit = match size {
+        ImageSize::Small => 320,
+        ImageSize::Medium => 640,
+        ImageSize::Full => u32::MAX,
+        ImageSize::Stacked(layer) => {
+            image = stacked(&image, 240, 135, layer);
+            u32::MAX
+        }
+    };
+    if image.width().max(image.height()) > limit {
+        let scale = limit as f32 / image.width().max(image.height()) as f32;
         let side = |side: u32| ((side as f32 * scale).round() as u32).max(1);
         image = imageops::thumbnail(&image, side(image.width()), side(image.height()));
     }

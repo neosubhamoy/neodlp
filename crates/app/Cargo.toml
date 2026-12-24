@@ -28,7 +28,7 @@ jiff = "=1.1.1"
 log = "0.4"
 serde_json = "1"
 png = "0.18"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "rt-multi-thread", "sync", "time"] }
 
 # Both use async-io like GPUI does: zbus's "tokio" feature would break GPUI's file dialogs, which
 # run without a Tokio runtime.

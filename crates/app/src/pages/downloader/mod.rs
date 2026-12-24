@@ -9,7 +9,7 @@ pub mod state;
 pub mod trimmer;
 pub mod video;
 
-use super::container_width;
+use super::{WIDE, container_width};
 use crate::state::AppState;
 use crate::ui::theme::{UiTheme, primitives::text};
 use crate::widgets::split::Split;
@@ -25,8 +25,6 @@ use search::SearchCard;
 use state::{Downloader, Found};
 use std::rc::Rc;
 
-/// Where Tailwind's `xl` begins.
-const WIDE: Pixels = px(1280.);
 /// About as high as a playlist's video is with the space below it. Scrolling needs to know how much
 /// there is of what wasn't shown yet.
 const VIDEO_HEIGHT: Pixels = px(91.);
