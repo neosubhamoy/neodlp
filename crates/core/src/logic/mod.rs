@@ -4,6 +4,7 @@
 pub mod events;
 pub mod format;
 pub mod formats;
+pub mod library;
 pub mod media;
 pub mod paginate;
 pub mod registration;

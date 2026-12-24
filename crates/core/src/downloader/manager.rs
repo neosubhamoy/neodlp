@@ -8,6 +8,7 @@ use super::args::{
     build_download_args, build_metadata_args, playlist_selection, ArgsContext, DownloadRequest,
     MetadataRequest,
 };
+use super::files;
 use super::model::{DownloadConfig, FileType};
 use super::parser::{parse_line, Line};
 use super::process::OutputLine;
@@ -451,6 +452,17 @@ impl<R: Runner, E: Events> Manager<R, E> {
         inner.events.removed(id);
         schedule_fill(inner.clone());
         Ok(())
+    }
+
+    /// Takes a finished download off the list. With `delete_files` its files go first; if that
+    /// fails, it stays on the list.
+    pub async fn remove_download(&self, id: &str, delete_files: bool) -> Result<(), String> {
+        if delete_files {
+            let state = self.inner.repo.fetch_by_id(id).await.map_err(db_err)?.ok_or("Download not found")?;
+            let deleting = tokio::task::spawn_blocking(move || files::delete(&state));
+            deleting.await.map_err(|e| e.to_string())?.map_err(|e| format!("Could not delete the files: {e}"))?;
+        }
+        self.cancel_download(id).await
     }
 
     /// Startup: downloads a previous run left mid-flight become paused; queued ones start.
@@ -1625,6 +1637,36 @@ mod tests {
         eventually("row to be deleted", || async { h.repo.fetch_by_id(&a).await.unwrap().is_none() }).await;
         assert_eq!(h.runner.killed(), [pa]);
         assert_eq!(h.events.removed(), [a]);
+    }
+
+    #[tokio::test]
+    async fn removing_a_download_can_delete_its_file() {
+        let h = harness(1).await;
+        let folder = tempfile::tempdir().unwrap();
+        h.repo.save_video_info(&VideoInfoRow { video_id: "v".into(), ..Default::default() }).await.unwrap();
+        let mut files = Vec::new();
+        for id in ["kept", "deleted", "stuck"] {
+            let record = DownloadRecord {
+                download_id: id.into(),
+                download_status: "completed".into(),
+                video_id: "v".into(),
+                ..Default::default()
+            };
+            h.repo.save_download(&record).await.unwrap();
+            let file = folder.path().join(id);
+            h.repo.update_file_path(id, &file.to_string_lossy(), "mp4").await.unwrap();
+            files.push(file);
+        }
+        std::fs::write(&files[0], "").unwrap();
+        std::fs::write(&files[1], "").unwrap();
+        std::fs::create_dir(&files[2]).unwrap();
+
+        h.manager.remove_download("kept", false).await.unwrap();
+        h.manager.remove_download("deleted", true).await.unwrap();
+        assert!(files[0].exists() && !files[1].exists());
+        assert!(h.manager.remove_download("stuck", true).await.is_err());
+        let left: Vec<_> = h.repo.fetch_all().await.unwrap().into_iter().map(|d| d.record.download_id).collect();
+        assert_eq!(left, ["stuck"]);
     }
 
     #[tokio::test]

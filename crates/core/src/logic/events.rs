@@ -1,5 +1,6 @@
 //! The list of downloads as the UI keeps it, updated by the backend's events.
 
+use super::library::display_name;
 use crate::downloader::manager::ProgressEvent;
 use crate::downloader::repo::DownloadState;
 use std::ops::Deref;
@@ -102,16 +103,6 @@ impl Downloads {
         let before = self.0.len();
         self.0.retain(|download| download.record.download_id != id);
         self.0.len() < before
-    }
-}
-
-/// `"title"`, or `playlist "title"` when several of its videos were selected.
-fn display_name(download: &DownloadState) -> String {
-    let row = &download.record;
-    let several = row.playlist_indices.as_deref().is_some_and(|indices| indices.contains(','));
-    match &download.playlist_title {
-        Some(playlist) if several && row.playlist_id.is_some() => format!("playlist \"{playlist}\""),
-        _ => format!("\"{}\"", download.title),
     }
 }
 

@@ -1,6 +1,7 @@
 pub mod args;
 #[cfg(test)]
 mod e2e_tests;
+pub mod files;
 pub mod manager;
 pub mod model;
 pub mod parser;

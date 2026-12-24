@@ -93,7 +93,7 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
 }
 
 /// The pictures peeking out from behind a playlist's thumbnail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StackLayer {
     Middle,
     Back,
