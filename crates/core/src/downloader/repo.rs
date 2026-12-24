@@ -4,6 +4,7 @@
 //! only reads and writes. Row/field names match the existing TS `DownloadState` type exactly.
 
 use super::settings::DownloadSettings;
+use crate::stored::Table;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
@@ -404,24 +405,9 @@ impl Repo {
         .await
     }
 
-    /// Reads the `settings` table (rows are `{"value": <v>}` JSON written by the frontend). Rows that
-    /// don't parse are skipped, so one corrupt setting can't break downloading.
+    /// Rows that can't be read are skipped, so one corrupt setting can't break downloading.
     pub async fn load_settings(&self) -> Result<DownloadSettings> {
-        let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM settings")
-            .fetch_all(&self.pool)
-            .await?;
-        let mut stored = serde_json::Map::new();
-        for (key, raw) in rows {
-            match serde_json::from_str::<serde_json::Value>(&raw) {
-                Ok(mut wrapper) => {
-                    if let Some(value) = wrapper.get_mut("value") {
-                        stored.insert(key, value.take());
-                    }
-                }
-                Err(e) => log::warn!("Ignoring unreadable setting '{key}': {e}"),
-            }
-        }
-        Ok(DownloadSettings::from_map(&stored))
+        Ok(DownloadSettings::from_map(&Table::Settings.read(&self.pool).await?))
     }
 
     /// Quitting pauses queued downloads too, as the app always has.
@@ -778,6 +764,10 @@ pub(crate) mod testing {
 
     /// A migrated in-memory database (one connection, since each `:memory:` connection is its own DB).
     pub async fn memory_repo() -> Repo {
+        Repo::new(memory_pool().await)
+    }
+
+    pub async fn memory_pool() -> SqlitePool {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -786,7 +776,7 @@ pub(crate) mod testing {
         for m in get_migrations() {
             sqlx::raw_sql(m.sql).execute(&pool).await.unwrap();
         }
-        Repo::new(pool)
+        pool
     }
 
     /// Stores a setting the way the frontend does: `{"value": <v>}`.

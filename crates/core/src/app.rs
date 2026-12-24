@@ -6,8 +6,11 @@ use crate::downloader::repo::Repo;
 use crate::downloader::runner::SidecarRunner;
 use crate::events::{channel, EventReceiver, EventSender};
 use crate::extension::Extension;
+use crate::kv::{self, KvPairs};
 use crate::migrations::migrate;
+use crate::settings::{self, Settings};
 use crate::sidecar::Launcher;
+use crate::stored::Store;
 use crate::tools::pot::PotServer;
 use crate::tools::register::{copy_files, linux_files, linux_resource_dir, macos_files};
 use crate::tools::ytdlp::{Platform, UpdaterConfig, YtDlp};
@@ -59,6 +62,8 @@ pub struct Core {
     pub ytdlp: YtDlp<SidecarRunner, EventSender>,
     pub extension: Extension,
     pub repo: Repo,
+    pub settings: Store<Settings>,
+    pub kv: Store<KvPairs>,
     resource_dir: PathBuf,
     home_dir: PathBuf,
     flatpak: bool,
@@ -76,6 +81,8 @@ impl Core {
             data_dir: launcher.data_dir().to_path_buf(),
         };
         let runner = SidecarRunner::new(launcher);
+        let settings = settings::store(pool.clone());
+        let kv = kv::store(pool.clone());
         let repo = Repo::new(pool);
         let core = Self {
             downloads: Manager::new(
@@ -88,6 +95,8 @@ impl Core {
             ytdlp: YtDlp::new(runner, events.clone(), updater),
             extension: Extension::new(events, !flatpak, paths.extension_config),
             repo,
+            settings,
+            kv,
             resource_dir: paths.resource_dir,
             home_dir: paths.home_dir,
             flatpak,
@@ -110,6 +119,15 @@ impl Core {
     pub async fn sync_pot(&self) -> Result<(), String> {
         let settings = self.repo.load_settings().await.map_err(|e| e.to_string())?;
         self.pot.apply(&settings).await
+    }
+
+    /// Puts every setting back to its default, including the extension port, which is stored
+    /// elsewhere.
+    pub async fn reset_settings(&self) -> Result<(), String> {
+        self.settings.reset().await.map_err(|e| e.to_string())?;
+        self.extension.reset().await?;
+        // PO tokens are off by default, so this stops the server.
+        self.sync_pot().await
     }
 
     /// Pauses every download and ends the helper processes, which would outlive the app.
@@ -202,6 +220,23 @@ mod tests {
         let (core, _events) = core(dir.path(), true).await;
         core.launch().await;
         assert!(!core.extension.status().await.running);
+    }
+
+    #[tokio::test]
+    async fn resetting_restores_the_defaults_everywhere_but_keeps_other_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _events) = core(dir.path(), false).await;
+        // Resetting restarts a running server on the real default port, which may be taken.
+        core.extension.stop().await.unwrap();
+        core.settings.update(|s| s.quit_on_close = true).await.unwrap();
+        core.kv.update(|kv| kv.ytdlp_update_last_check = Some(1)).await.unwrap();
+        assert_ne!(core.extension.config().await.port, Config::default().port);
+
+        core.reset_settings().await.unwrap();
+        assert!(core.settings.is_empty().await.unwrap());
+        assert_eq!(core.extension.config().await.port, Config::default().port);
+        assert!(!core.pot.status().running);
+        assert_eq!(core.kv.load().await.unwrap().ytdlp_update_last_check, Some(1));
     }
 
     #[cfg(target_os = "linux")]

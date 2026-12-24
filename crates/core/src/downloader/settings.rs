@@ -1,5 +1,6 @@
 //! The subset of app settings that influences yt-dlp arguments (`Settings` in `src/types/settings.ts`).
 
+use crate::stored::from_stored;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -62,28 +63,17 @@ pub struct DownloadSettings {
     pub unique_filenames: bool,
 }
 
+impl CustomCommand {
+    pub fn new(label: &str, args: &str) -> Self {
+        Self { id: ulid::Ulid::generate().to_string(), label: label.into(), args: args.into() }
+    }
+}
+
 impl DownloadSettings {
     /// Builds settings from the unwrapped `settings` table rows. A value of the wrong type only
     /// loses that one key (it keeps its default) instead of discarding every setting.
     pub fn from_map(stored: &serde_json::Map<String, serde_json::Value>) -> Self {
-        let mut merged = serde_json::to_value(Self::default())
-            .ok()
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
-
-        for (key, value) in stored {
-            if !merged.contains_key(key) {
-                continue; // not a download setting (theme, websocket_port, ...)
-            }
-            let mut candidate = merged.clone();
-            candidate.insert(key.clone(), value.clone());
-            if serde_json::from_value::<Self>(serde_json::Value::Object(candidate.clone())).is_ok() {
-                merged = candidate;
-            } else {
-                log::warn!("Ignoring invalid value for setting '{key}'");
-            }
-        }
-        serde_json::from_value(serde_json::Value::Object(merged)).unwrap_or_default()
+        from_stored(stored)
     }
 }
 
