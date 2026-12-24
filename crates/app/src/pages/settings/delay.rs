@@ -244,6 +244,7 @@ impl Render for Delay {
                     downloads.delay_playlist_only,
                     !downloads.use_delay || off,
                     |s, on| s.downloads.delay_playlist_only = on,
+                    cx,
                 )),
             ],
             cx,

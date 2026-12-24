@@ -78,7 +78,7 @@ const APP_TABS: [VerticalTab<AppTab>; 14] = [
         "tab-formats",
         AppTab::Formats,
         "Formats",
-        LucideIcon::FileVideoCamera,
+        LucideIcon::FilePlay,
     ),
     tab(
         "tab-embedding",

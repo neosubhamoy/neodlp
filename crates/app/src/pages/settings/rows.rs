@@ -69,11 +69,14 @@ pub fn subtitle(text: &'static str, cx: &App) -> Div {
 
 /// Sums up what is in effect.
 pub fn status(text: String, cx: &App) -> Div {
+    status_line(cx).child(text)
+}
+
+pub fn status_line(cx: &App) -> Div {
     let theme = UiTheme::read(cx);
     text::xs(div(), theme)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.colors.muted_foreground)
-        .child(text)
 }
 
 pub fn enabled(on: bool) -> &'static str {
@@ -86,15 +89,17 @@ pub fn switch(
     on: bool,
     disabled: bool,
     set: Set<bool>,
-) -> Switch {
-    Switch::new(id)
+    cx: &App,
+) -> Div {
+    let switch = Switch::new(id)
         .aria_label(name)
         .checked(on)
         .disabled(disabled)
         .on_change(move |on, _, cx| {
             let on = *on;
             save(move |settings| set(settings, on), cx)
-        })
+        });
+    div().mb(UiTheme::read(cx).space(1.)).child(switch)
 }
 
 /// A switch with its name next to it, which can be clicked as well.
@@ -165,7 +170,8 @@ pub fn choices(
             save(move |settings| set(settings, value.clone()), cx)
         });
     options.iter().fold(group, |group, (value, name)| {
-        group.item(radio(format!("{id}-{value}"), value, *name, cx))
+        let item = radio(format!("{id}-{value}"), value, *name, cx);
+        group.item(item.h(UiTheme::read(cx).space(4.)))
     })
 }
 

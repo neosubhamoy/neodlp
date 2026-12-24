@@ -39,6 +39,7 @@ pub fn general(cx: &App) -> Div {
                 downloads.prefer_video_over_playlist,
                 false,
                 |s, on| s.downloads.prefer_video_over_playlist = on,
+                cx,
             )),
             section(
                 "Strict Downloadablity Check",
@@ -52,6 +53,7 @@ pub fn general(cx: &App) -> Div {
                 downloads.strict_downloadablity_check,
                 false,
                 |s, on| s.downloads.strict_downloadablity_check = on,
+                cx,
             )),
             section(
                 "Max Retries",
@@ -83,6 +85,7 @@ pub fn general(cx: &App) -> Div {
                 values.quit_on_close,
                 false,
                 |s, on| s.quit_on_close = on,
+                cx,
             )),
             section(
                 "Aria2",
@@ -97,6 +100,7 @@ pub fn general(cx: &App) -> Div {
                 downloads.use_aria2,
                 downloads.use_custom_commands,
                 |s, on| s.downloads.use_aria2 = on,
+                cx,
             )),
         ],
         cx,
@@ -114,7 +118,8 @@ fn slider(
     Slider::new(id)
         .aria_label(name)
         .w_full()
-        .mb(UiTheme::read(cx).space(2.))
+        .mt(-UiTheme::read(cx).space(1.5))
+        .mb(UiTheme::read(cx).space(1.))
         .range(1., f64::from(max))
         .step(1.)
         .value(f64::from(value))

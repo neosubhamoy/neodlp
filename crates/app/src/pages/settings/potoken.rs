@@ -1,5 +1,5 @@
 use super::field::{Access, FormField, Submitted, form_field, form_row};
-use super::rows::{panel, section, settings, status, switch, switch_row, watch};
+use super::rows::{panel, section, settings, status_line, switch, switch_row, watch};
 use super::state::change_pot_port;
 use crate::settings::{save_then, sync_pot};
 use crate::state::AppState;
@@ -83,7 +83,7 @@ fn server_state(cx: &App) -> impl IntoElement {
         .collect::<Vec<_>>()
         .join(" ");
     let part = |text: SharedString| div().child(text);
-    let line: Div = status(String::new(), cx);
+    let line: Div = status_line(cx);
     line.id("pot-server-state")
         .test_support()
         .aria_label(SharedString::from(label))
@@ -154,6 +154,7 @@ impl Render for Potoken {
                     downloads.disable_innertube,
                     off || !downloads.use_potoken,
                     |s, on| s.downloads.disable_innertube = on,
+                    cx,
                 )),
                 section(
                     "POT Server Port",

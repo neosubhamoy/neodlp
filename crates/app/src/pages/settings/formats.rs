@@ -58,6 +58,7 @@ pub fn formats(cx: &App) -> Div {
                 downloads.always_reencode_video,
                 off,
                 |s, on| s.downloads.always_reencode_video = on,
+                cx,
             )),
         ],
         cx,

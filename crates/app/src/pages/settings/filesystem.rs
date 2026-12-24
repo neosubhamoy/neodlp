@@ -217,6 +217,7 @@ impl Render for Filesystem {
                     downloads.unique_filenames,
                     false,
                     |s, on| s.downloads.unique_filenames = on,
+                    cx,
                 )),
                 section(
                     "Sanitize Filenames",

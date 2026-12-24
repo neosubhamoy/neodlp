@@ -18,6 +18,8 @@ pub fn notice(
     Alert::new(id).icon(icon).title(title).child(
         text::xs(div(), theme)
             .w_full()
+            // The alert leaves more room than a title and its text need.
+            .mt(-theme.space(1.5))
             .text_color(theme.colors.muted_foreground)
             .child(description),
     )

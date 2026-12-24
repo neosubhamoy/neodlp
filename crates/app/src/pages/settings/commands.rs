@@ -22,13 +22,7 @@ pub struct Commands {
 impl Commands {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let app = AppState::get(cx);
-        let args = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(
-                "Enter yt-dlp command line arguments (no need to start with 'yt-dlp', already \
-                 passed args: url, output paths, selected formats, selected subtitles, playlist \
-                 items etc.)",
-            )
-        });
+        let args = cx.new(|cx| TextareaState::new(window, cx));
         let label = cx.new(|cx| {
             FormField::new(
                 "command-label",
@@ -110,6 +104,21 @@ fn remove(command: &CustomCommand, cx: &mut App) {
         format!("Custom Command \"{}\" removed.", command.label),
         cx,
     );
+}
+
+/// The text area's own placeholder would stay on one line.
+fn args_hint(enabled: bool, theme: &UiTheme) -> Div {
+    let color = theme.colors.muted_foreground;
+    text::sm(div(), theme)
+        .absolute()
+        .inset_0()
+        .px(theme.space(2.75))
+        .py(theme.space(2.25))
+        .text_color(if enabled { color } else { color.opacity(0.5) })
+        .child(
+            "Enter yt-dlp command line arguments (no need to start with 'yt-dlp', already passed \
+             args: url, output paths, selected formats, selected subtitles, playlist items etc.)",
+        )
 }
 
 fn command_card(command: CustomCommand, enabled: bool, cx: &App) -> Div {
@@ -213,11 +222,18 @@ impl Render for Commands {
                 .mb(theme.space(4.)),
             )
             .child(
-                Textarea::new(&self.args)
-                    .aria_label("Arguments")
-                    .disabled(!on)
-                    .h(theme.space(26.))
-                    .mb(theme.space(3.)),
+                div()
+                    .relative()
+                    .mb(theme.space(3.))
+                    .child(
+                        Textarea::new(&self.args)
+                            .aria_label("Arguments")
+                            .disabled(!on)
+                            .h(theme.space(26.)),
+                    )
+                    .when(self.args.read(cx).value().is_empty(), |field| {
+                        field.child(args_hint(on, theme))
+                    }),
             )
             .child(form_row(
                 [form_field(&self.label, None, None, access, cx)],

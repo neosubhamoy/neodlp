@@ -352,6 +352,15 @@ fn style_button_with<
         return disabled_style::interactive(base, disabled);
     }
     let base = base.text_color(text_color(variant, theme));
+    if disabled && variant == ButtonVariant::Default {
+        // Half transparent as a whole, as in the browser. GPUI fades each part on its own, which
+        // lets the fill shine through the text.
+        let faded = |color: Rgba| colors.background.blend(color.opacity(0.5));
+        return base
+            .bg(faded(colors.primary))
+            .text_color(faded(colors.primary_foreground))
+            .cursor_not_allowed();
+    }
     let base = match variant {
         ButtonVariant::Default => base.bg(colors.primary).when(!disabled, |base| {
             base.hover(move |style| style.bg(colors.primary.opacity(0.80)))
@@ -505,6 +514,21 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn disabled_buttons_can_be_read() {
+        for theme in [UiTheme::neutral_light(), UiTheme::neutral_dark()] {
+            let (variant, size) = (ButtonVariant::Default, ButtonSize::Default);
+            let mut button = style_button(gpui_kit::div(), true, variant, size, &theme);
+            let style = button.style();
+            assert_eq!(style.opacity, None);
+            let Some(gpui_kit::Fill::Color(fill)) = style.background.clone() else {
+                panic!("it has no fill");
+            };
+            let fill = fill.as_solid().unwrap().into();
+            assert!(contrast_ratio(fill, style.text.color.unwrap().into()) > 3.);
         }
     }
 

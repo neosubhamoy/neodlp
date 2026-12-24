@@ -81,6 +81,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for VerticalTabs<T> {
                 .group(group.clone())
                 .flex()
                 .items_center()
+                .justify_start()
                 .gap(theme.space(2.))
                 .h(theme.space(8.5))
                 .px(theme.space(3.))
