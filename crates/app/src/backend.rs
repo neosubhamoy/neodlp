@@ -5,9 +5,11 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use image::RgbaImage;
 use neodlp_core::app::Core;
+use neodlp_core::downloader::manager::{MetadataParams, StartParams};
 use neodlp_core::downloader::repo::DownloadState;
 use neodlp_core::images::Thumbnails;
 use neodlp_core::kv::KvPairs;
+use neodlp_core::logic::media::Media;
 use neodlp_core::logic::startup::download_paths;
 use neodlp_core::paths::AppPaths;
 use neodlp_core::settings::Settings;
@@ -50,6 +52,11 @@ pub trait Backend: 'static {
     ) -> Reply<Result<KvPairs, String>>;
     /// Downloads a picture, or reads it from the cache.
     fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>>;
+    /// Looks up what a URL has to offer. The answer to a cancelled one is of no use.
+    fn fetch_metadata(&self, url: &str) -> Reply<Result<Media, String>>;
+    fn cancel_metadata_fetch(&self);
+    /// Starts a download or queues it, and returns its id.
+    fn start_download(&self, params: StartParams) -> Reply<Result<String, String>>;
     fn answer_extension(&self, answer: String);
     /// Pauses the downloads and ends the helper processes.
     fn shutdown(&self) -> Reply<()>;
@@ -147,6 +154,29 @@ impl Backend for CoreBackend {
     fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>> {
         let (thumbnails, url) = (self.thumbnails.clone(), url.to_owned());
         self.run(async move { thumbnails.get(&url).await })
+    }
+
+    fn fetch_metadata(&self, url: &str) -> Reply<Result<Media, String>> {
+        let (core, url) = (self.core.clone(), url.to_owned());
+        self.run(async move {
+            let params = MetadataParams {
+                url,
+                ..Default::default()
+            };
+            let json = core.downloads.fetch_video_metadata(params).await?;
+            Ok(Media::from_json(&json))
+        })
+    }
+
+    fn cancel_metadata_fetch(&self) {
+        let core = self.core.clone();
+        self.runtime
+            .spawn(async move { core.downloads.cancel_metadata_fetch() });
+    }
+
+    fn start_download(&self, params: StartParams) -> Reply<Result<String, String>> {
+        let core = self.core.clone();
+        self.run(async move { core.downloads.start_download(params).await })
     }
 
     fn answer_extension(&self, answer: String) {

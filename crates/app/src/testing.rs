@@ -8,9 +8,12 @@ use futures::channel::oneshot;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use image::RgbaImage;
+use neodlp_core::downloader::manager::StartParams;
 use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
 use neodlp_core::kv::KvPairs;
+use neodlp_core::logic::media::Media;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::future::ready;
 use std::rc::Rc;
@@ -22,10 +25,16 @@ pub struct FakeBackend {
     pub update: RefCell<Result<UpdateOutcome, String>>,
     pub registering: RefCell<Result<(), String>>,
     pub thumbnail: RefCell<Result<RgbaImage, String>>,
+    pub metadata: RefCell<Result<Media, String>>,
+    pub starting: RefCell<Result<String, String>>,
+    /// What `start_download` was called with.
+    pub started: RefCell<Vec<StartParams>>,
     /// When set, loading or shutting down waits for it.
     pub hold_load: RefCell<Option<oneshot::Receiver<()>>>,
     pub hold_shutdown: RefCell<Option<oneshot::Receiver<()>>>,
     pub hold_thumbnail: RefCell<Option<oneshot::Receiver<()>>>,
+    pub hold_metadata: RefCell<Option<oneshot::Receiver<()>>>,
+    pub hold_start: RefCell<Option<oneshot::Receiver<()>>>,
 }
 
 impl FakeBackend {
@@ -36,6 +45,11 @@ impl FakeBackend {
             update: RefCell::new(Ok(UpdateOutcome::Updated { elevated: false })),
             registering: RefCell::new(Ok(())),
             thumbnail: RefCell::new(Ok(RgbaImage::new(16, 9))),
+            metadata: RefCell::new(Ok(Media::default())),
+            starting: RefCell::new(Ok("id".into())),
+            started: RefCell::default(),
+            hold_metadata: RefCell::default(),
+            hold_start: RefCell::default(),
             hold_load: RefCell::default(),
             hold_shutdown: RefCell::default(),
             hold_thumbnail: RefCell::default(),
@@ -115,6 +129,21 @@ impl Backend for FakeBackend {
         after(self.hold_thumbnail.take(), self.thumbnail.borrow().clone())
     }
 
+    fn fetch_metadata(&self, url: &str) -> Reply<Result<Media, String>> {
+        self.called(format!("fetch_metadata {url}"));
+        after(self.hold_metadata.take(), self.metadata.borrow().clone())
+    }
+
+    fn cancel_metadata_fetch(&self) {
+        self.called("cancel_metadata_fetch");
+    }
+
+    fn start_download(&self, params: StartParams) -> Reply<Result<String, String>> {
+        self.called("start_download");
+        self.started.borrow_mut().push(params);
+        after(self.hold_start.take(), self.starting.borrow().clone())
+    }
+
     fn answer_extension(&self, answer: String) {
         self.called(format!("answer_extension {answer}"));
     }
@@ -127,6 +156,65 @@ impl Backend for FakeBackend {
     fn shutdown_blocking(&self) {
         self.called("shutdown_blocking");
     }
+}
+
+/// A YouTube video with two audio streams, two without sound, one with both and subtitles.
+pub fn video() -> Media {
+    Media::from_json(&video_json("abc", "A video"))
+}
+
+/// A playlist of `count` such videos.
+pub fn playlist(count: u32) -> Media {
+    let entries: Vec<_> = (1..=count)
+        .map(|index| {
+            let mut entry = video_json(&format!("v{index}"), &format!("Video {index}"));
+            entry["playlist_index"] = index.into();
+            entry["playlist_title"] = "A playlist".into();
+            entry["playlist_channel"] = "A channel".into();
+            entry["n_entries"] = count.into();
+            entry
+        })
+        .collect();
+    Media::from_json(&json!({
+        "_type": "playlist",
+        "original_url": "https://youtube.com/playlist?list=abc",
+        "webpage_url": "https://www.youtube.com/playlist?list=abc",
+        "webpage_url_domain": "youtube.com",
+        "entries": entries,
+    }))
+}
+
+fn video_json(id: &str, title: &str) -> Value {
+    let format = |id: &str, ext: &str, resolution: &str, vcodec: &str, acodec: &str, tbr: f64| {
+        json!({
+            "format_id": id, "format": id, "format_note": resolution, "ext": ext,
+            "resolution": resolution, "vcodec": vcodec, "acodec": acodec, "tbr": tbr,
+            "filesize_approx": tbr * 1000.0,
+            "video_ext": if vcodec == "none" { "none" } else { ext },
+            "audio_ext": if acodec == "none" { "none" } else { ext },
+        })
+    };
+    json!({
+        "_type": "video", "id": id, "title": title, "channel": "A channel",
+        "original_url": format!("https://youtube.com/watch?v={id}"),
+        "webpage_url": format!("https://www.youtube.com/watch?v={id}"),
+        "webpage_url_domain": "youtube.com", "extractor": "youtube", "duration": 100.4,
+        "duration_string": "1:40", "view_count": 1200, "like_count": 34,
+        "upload_date": "20251224", "resolution": "1920x1080", "tbr": 4000.0, "fps": 25.0,
+        "dynamic_range": "HDR10",
+        "subtitles": { "en": [{ "name": "English" }], "de": [{ "name": "German" }] },
+        "automatic_captions": { "fr-orig": [{ "name": "French" }] },
+        "requested_downloads": [
+            format("137+140", "mp4", "1920x1080", "avc1", "mp4a", 4128.0)
+        ],
+        "formats": [
+            format("140", "m4a", "audio only", "none", "mp4a", 128.0),
+            format("251", "webm", "audio only", "none", "opus", 160.0),
+            format("137", "mp4", "1920x1080", "avc1", "none", 4000.0),
+            format("399", "webm", "1920x1080", "av01", "none", 3000.0),
+            format("18", "mp4", "640x360", "avc1", "mp4a", 500.0),
+        ],
+    })
 }
 
 pub fn download(id: &str, status: &str) -> DownloadState {

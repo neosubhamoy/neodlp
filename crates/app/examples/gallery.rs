@@ -43,6 +43,7 @@ use neodlp_app::widgets::choice_card::ChoiceCard;
 use neodlp_app::widgets::number_input::NumberInput;
 use neodlp_app::widgets::pagination_bar::pagination_bar;
 use neodlp_app::widgets::sliding_button::SlidingButton;
+use neodlp_core::downloader::manager::StartParams;
 use neodlp_core::kv::KvPairs;
 use neodlp_core::logic::media::{Format, Media};
 use neodlp_core::logic::paginate::Page;
@@ -100,6 +101,15 @@ impl Backend for Pictures {
         unimplemented!()
     }
     fn load(&self) -> Reply<Result<Loaded, String>> {
+        unimplemented!()
+    }
+    fn fetch_metadata(&self, _: &str) -> Reply<Result<Media, String>> {
+        unimplemented!()
+    }
+    fn cancel_metadata_fetch(&self) {
+        unimplemented!()
+    }
+    fn start_download(&self, _: StartParams) -> Reply<Result<String, String>> {
         unimplemented!()
     }
     fn set_download_dir(&self, _: &str) {

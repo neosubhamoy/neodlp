@@ -215,10 +215,8 @@ pub fn extension_request(request: &Value, cx: &mut App) {
         let message =
             format!("Received search request from neodlp browser extension for URL: {url}");
         app.log(LogLevel::Info, LOG_SOURCE, message, cx);
-        app.search.update(cx, |search, cx| {
-            search.request(url);
-            cx.notify();
-        });
+        app.downloader
+            .update(cx, |downloader, cx| downloader.request(url, cx));
     }
     app.backend
         .answer_extension(r#"{"status":"success"}"#.into());
@@ -633,12 +631,7 @@ mod tests {
         );
         cx.update(|cx| {
             assert_eq!(*app.page.read(cx), Page::Downloader);
-            assert_eq!(
-                app.search
-                    .update(cx, |search, _| search.take_request())
-                    .as_deref(),
-                Some("https://a.b/c")
-            );
+            assert_eq!(app.downloader.read(cx).url(), "https://a.b/c");
         });
     }
 

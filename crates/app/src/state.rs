@@ -3,6 +3,7 @@
 
 use crate::backend::Backend;
 use crate::images::Images;
+use crate::pages::downloader::state::Downloader;
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
 use neodlp_core::downloader::manager::{LogLevel, ProgressEvent};
 use neodlp_core::downloader::repo::DownloadState;
@@ -37,7 +38,7 @@ pub struct AppState {
     pub settings: Entity<SettingsState>,
     pub logs: Entity<Logs>,
     pub tools: Entity<Tools>,
-    pub search: Entity<Search>,
+    pub downloader: Entity<Downloader>,
     pub toasts: Entity<Toasts>,
     pub page: Entity<Page>,
     pub sidebar: Entity<Sidebar>,
@@ -56,7 +57,7 @@ impl AppState {
             settings: cx.new(|_| SettingsState::default()),
             logs: cx.new(|_| Logs::default()),
             tools: cx.new(|_| Tools::default()),
-            search: cx.new(|_| Search::default()),
+            downloader: cx.new(|_| Downloader::default()),
             toasts: cx.new(|_| Toasts::default()),
             page: cx.new(|_| Page::default()),
             sidebar: cx.new(|_| Sidebar { open: true }),
@@ -244,23 +245,6 @@ pub struct Tools {
     pub app_update: Option<String>,
 }
 
-/// A search asked for from outside the downloader page: by the browser extension or the library.
-#[derive(Debug, Default)]
-pub struct Search {
-    requested: Option<String>,
-}
-
-impl Search {
-    pub fn request(&mut self, url: impl Into<String>) {
-        self.requested = Some(url.into());
-    }
-
-    /// The downloader page takes the request and runs it.
-    pub fn take_request(&mut self) -> Option<String> {
-        self.requested.take()
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
     Success,
@@ -372,15 +356,5 @@ mod tests {
                 .all(|(number, toast)| toast.title == number.to_string())
         );
         assert_eq!(toasts.since(0).next().unwrap().0, 3);
-    }
-
-    #[test]
-    fn a_requested_search_is_run_once() {
-        let mut search = Search::default();
-        assert_eq!(search.take_request(), None);
-        search.request("https://a.b");
-        search.request("https://c.d");
-        assert_eq!(search.take_request().as_deref(), Some("https://c.d"));
-        assert_eq!(search.take_request(), None);
     }
 }

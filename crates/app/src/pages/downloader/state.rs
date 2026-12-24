@@ -1,0 +1,264 @@
+//! What the downloader page is about: the search, what it found and what is selected of it. It
+//! outlives the window.
+
+use crate::state::{AppState, ToastKind};
+use gpui_kit::{Context, SharedString, Task};
+use neodlp_core::logic::media::Media;
+use neodlp_core::logic::selection::{Choices, Selection};
+use neodlp_core::logic::validate;
+use std::rc::Rc;
+
+#[derive(Debug, Default)]
+pub struct Found {
+    pub media: Media,
+    pub choices: Choices,
+}
+
+#[derive(Default)]
+pub struct Downloader {
+    url: String,
+    /// An empty field is no mistake before anything was typed.
+    edited: bool,
+    /// Dropping it ignores what the search finds.
+    searching: Option<Task<()>>,
+    found: Option<Rc<Found>>,
+    pub selection: Selection,
+}
+
+impl Downloader {
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn set_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        if self.url != url {
+            self.url = url.into();
+            self.edited = true;
+            cx.notify();
+        }
+    }
+
+    pub fn url_error(&self) -> Option<SharedString> {
+        let error = validate::search_url(&self.url).err()?;
+        self.edited.then(|| error.into())
+    }
+
+    pub fn is_searching(&self) -> bool {
+        self.searching.is_some()
+    }
+
+    pub fn can_search(&self) -> bool {
+        !self.is_searching() && validate::search_url(&self.url).is_ok()
+    }
+
+    pub fn found(&self) -> Option<&Rc<Found>> {
+        self.found.as_ref()
+    }
+
+    pub fn search(&mut self, cx: &mut Context<Self>) {
+        let Ok(url) = validate::search_url(&self.url) else {
+            return;
+        };
+        if self.is_searching() {
+            return;
+        }
+        self.found = None;
+        self.selection = Selection::default();
+        let answer = AppState::get(cx).backend.fetch_metadata(&url);
+        self.searching = Some(cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| this.finish_search(answer, cx));
+        }));
+        cx.notify();
+    }
+
+    fn finish_search(&mut self, answer: Result<Media, String>, cx: &mut Context<Self>) {
+        self.searching = None;
+        match answer {
+            Ok(media) if media.has_results() => {
+                let choices = Choices::new(&media, &self.selection.playlist_items);
+                self.found = Some(Rc::new(Found { media, choices }));
+            }
+            // Core has logged what went wrong.
+            _ => {
+                AppState::get(cx).toast(
+                    ToastKind::Error,
+                    "Oops! No results found",
+                    "The provided URL does not contain any downloadable content or you are not \
+                     connected to the internet. Please check the URL, your network connection \
+                     and try again.",
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_search(&mut self, cx: &mut Context<Self>) {
+        if self.searching.take().is_some() {
+            AppState::get(cx).backend.cancel_metadata_fetch();
+            cx.notify();
+        }
+    }
+
+    /// Searches for a URL that comes from elsewhere, such as the browser extension.
+    pub fn request(&mut self, url: &str, cx: &mut Context<Self>) {
+        let app = AppState::get(cx);
+        if self.is_searching() {
+            let text = "There's a search in progress, Please try again later.";
+            app.toast(ToastKind::Info, "Search in progress", text, cx);
+            return;
+        }
+        self.set_url(url, cx);
+        if self.can_search() {
+            self.search(cx);
+        } else {
+            let text = "The provided URL is not valid.";
+            app.toast(ToastKind::Error, "Invalid URL", text, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::Loaded;
+    use crate::state::Environment;
+    use crate::testing::{FakeBackend, playlist, video};
+    use futures::channel::oneshot;
+    use gpui_kit::{Entity, TestAppContext};
+    use std::rc::Rc;
+
+    const URL: &str = "https://example.com/v";
+
+    fn downloader(cx: &mut TestAppContext) -> (Entity<Downloader>, AppState, Rc<FakeBackend>) {
+        let backend = FakeBackend::new(Loaded::default());
+        let app = cx.update(|cx| AppState::install(backend.clone(), Environment::test(), cx));
+        (app.downloader.clone(), app, backend)
+    }
+
+    fn toasts(app: &AppState, cx: &mut TestAppContext) -> Vec<String> {
+        app.toasts.read_with(cx, |toasts, _| {
+            toasts.iter().map(|toast| toast.title.to_string()).collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn errors_are_only_shown_after_an_edit(cx: &mut TestAppContext) {
+        let (downloader, _, backend) = downloader(cx);
+        downloader.update(cx, |downloader, cx| {
+            assert_eq!(downloader.url_error(), None);
+            assert!(!downloader.can_search());
+            downloader.set_url("nonsense", cx);
+            assert_eq!(
+                downloader.url_error().as_deref(),
+                Some("Invalid URL format")
+            );
+            assert!(!downloader.can_search());
+            downloader.search(cx);
+            downloader.set_url("", cx);
+            assert_eq!(downloader.url_error().as_deref(), Some("URL is required"));
+            downloader.set_url(URL, cx);
+            assert_eq!(downloader.url_error(), None);
+            assert!(downloader.can_search());
+        });
+        cx.run_until_parked();
+        assert!(backend.calls().is_empty(), "invalid URLs are not searched");
+    }
+
+    #[gpui_kit::test]
+    fn a_search_starts_the_selection_over_and_shows_what_it_found(cx: &mut TestAppContext) {
+        let (downloader, app, backend) = downloader(cx);
+        *backend.metadata.borrow_mut() = Ok(video());
+        downloader.update(cx, |downloader, cx| {
+            downloader.selection.choose_format("137");
+            downloader.set_url(&format!(" {URL} "), cx);
+            downloader.search(cx);
+            assert!(downloader.is_searching());
+            assert!(!downloader.can_search());
+            assert_eq!(downloader.selection.format, "best");
+        });
+        cx.run_until_parked();
+        downloader.read_with(cx, |downloader, _| {
+            assert!(!downloader.is_searching());
+            let found = downloader.found().unwrap();
+            assert_eq!(found.media.title.as_deref(), Some("A video"));
+            assert_eq!(found.choices.audio.len(), 2);
+        });
+        assert_eq!(backend.calls(), [format!("fetch_metadata {URL}")]);
+        assert!(toasts(&app, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_playlist_starts_with_its_first_video(cx: &mut TestAppContext) {
+        let (downloader, _, backend) = downloader(cx);
+        *backend.metadata.borrow_mut() = Ok(playlist(3));
+        downloader.update(cx, |downloader, cx| downloader.request(URL, cx));
+        cx.run_until_parked();
+        downloader.read_with(cx, |downloader, _| {
+            assert_eq!(downloader.found().unwrap().media.entries.len(), 3);
+            assert_eq!(downloader.selection.playlist_items, [1]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn finding_nothing_is_reported(cx: &mut TestAppContext) {
+        let (downloader, app, backend) = downloader(cx);
+        for (count, answer) in [Ok(Media::default()), Err("offline".into())]
+            .into_iter()
+            .enumerate()
+        {
+            *backend.metadata.borrow_mut() = answer;
+            downloader.update(cx, |downloader, cx| {
+                downloader.set_url(URL, cx);
+                downloader.search(cx);
+            });
+            cx.run_until_parked();
+            downloader.read_with(cx, |downloader, _| {
+                assert!(!downloader.is_searching() && downloader.found().is_none());
+            });
+            assert_eq!(toasts(&app, cx), vec!["Oops! No results found"; count + 1]);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_cancelled_search_changes_nothing_when_it_ends(cx: &mut TestAppContext) {
+        let (downloader, app, backend) = downloader(cx);
+        let (finish, hold) = oneshot::channel();
+        *backend.hold_metadata.borrow_mut() = Some(hold);
+        *backend.metadata.borrow_mut() = Ok(video());
+        downloader.update(cx, |downloader, cx| {
+            downloader.set_url(URL, cx);
+            downloader.search(cx);
+        });
+        cx.run_until_parked();
+        downloader.update(cx, |downloader, cx| {
+            downloader.cancel_search(cx);
+            assert!(!downloader.is_searching());
+        });
+        let _ = finish.send(());
+        cx.run_until_parked();
+        downloader.read_with(cx, |downloader, _| assert!(downloader.found().is_none()));
+        assert!(toasts(&app, cx).is_empty());
+        assert_eq!(backend.calls().last().unwrap(), "cancel_metadata_fetch");
+    }
+
+    #[gpui_kit::test]
+    fn a_requested_search_runs_unless_it_is_invalid_or_another_one_does(cx: &mut TestAppContext) {
+        let (downloader, app, backend) = downloader(cx);
+        let (_finish, hold) = oneshot::channel();
+        *backend.hold_metadata.borrow_mut() = Some(hold);
+        downloader.update(cx, |downloader, cx| downloader.request("nonsense", cx));
+        assert_eq!(toasts(&app, cx), ["Invalid URL"]);
+        assert!(backend.calls().is_empty());
+
+        downloader.update(cx, |downloader, cx| downloader.request(URL, cx));
+        downloader.update(cx, |downloader, cx| {
+            assert!(downloader.is_searching());
+            downloader.request("https://example.com/other", cx);
+            assert_eq!(downloader.url(), URL);
+        });
+        assert_eq!(toasts(&app, cx), ["Invalid URL", "Search in progress"]);
+        assert_eq!(backend.calls(), [format!("fetch_metadata {URL}")]);
+    }
+}

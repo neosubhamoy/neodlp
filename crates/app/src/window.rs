@@ -6,6 +6,7 @@ use crate::frame::logs::LogViewer;
 use crate::frame::navbar::navbar;
 use crate::frame::sidebar::Sidebar;
 use crate::lifecycle;
+use crate::pages::downloader::DownloaderPage;
 use crate::state::{AppState, Page, ToastKind};
 use crate::ui::theme::{UiTheme, follow_system};
 use crate::ui::toast::{Notice, ToastState};
@@ -115,6 +116,7 @@ pub struct MainWindow {
     /// Pressed on the title bar; the window moves once the pointer does.
     dragging: bool,
     logs: Entity<LogViewer>,
+    downloader: Entity<DownloaderPage>,
     toasts: Entity<ToastState>,
     /// How many toasts were passed on to `toasts`.
     toasts_seen: usize,
@@ -150,6 +152,7 @@ impl MainWindow {
             app,
             dragging: false,
             logs: cx.new(LogViewer::new),
+            downloader: cx.new(|cx| DownloaderPage::new(window, cx)),
             toasts: cx.new(ToastState::new),
             toasts_seen: 0,
             sidebar_over_page: false,
@@ -289,8 +292,9 @@ impl MainWindow {
         let content = div().relative().flex_1().min_h_0().w_full();
         match page {
             Page::Settings => content.flex().flex_col().justify_end().child(footer(cx)),
+            Page::Downloader => content.child(self.downloader.clone()),
             // Still to come.
-            Page::Downloader | Page::Library => content,
+            Page::Library => content,
         }
     }
 

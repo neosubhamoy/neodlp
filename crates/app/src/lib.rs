@@ -6,6 +6,7 @@ pub mod bridge;
 pub mod frame;
 pub mod images;
 pub mod lifecycle;
+pub mod pages;
 pub mod services;
 pub mod state;
 #[cfg(test)]
