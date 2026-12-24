@@ -15,10 +15,11 @@ directories = "6.0"
 futures-util = "0.3"
 tokio-tungstenite = "*"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
-log = "0.4"
+log = { version = "0.4", features = ["std"] }
 regex = "1"
 reqwest = "0.13"
 shell-words = "1"
+time = { version = "0.3", features = ["formatting", "macros"] }
 ulid = "3"
 url = "2"
 
