@@ -129,7 +129,12 @@ pub fn show_window(cx: &mut App) {
 
 /// Must run whenever the window is about to close, whoever closes it.
 pub fn before_closing(window: &mut Window, cx: &mut App) {
-    cx.global_mut::<Lifecycle>().bounds = Some(window.window_bounds());
+    let bounds = match window.window_bounds() {
+        // It would open again without the video that was watched.
+        WindowBounds::Fullscreen(before) => WindowBounds::Windowed(before),
+        bounds => bounds,
+    };
+    cx.global_mut::<Lifecycle>().bounds = Some(bounds);
     if AppState::get(cx).settings.read(cx).values.quit_on_close {
         quit(cx);
     }

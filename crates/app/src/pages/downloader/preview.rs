@@ -5,19 +5,33 @@ use crate::state::AppState;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::slider::Slider;
 use crate::ui::spinner::Spinner;
-use crate::ui::theme::{UiTheme, primitives::text};
+use crate::ui::theme::{
+    UiTheme,
+    primitives::{dismiss, text},
+};
 use crate::widgets::thumbnail::Thumbnail;
 use gpui_icons::{LucideIcon, lucide};
+use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FocusHandle, FontWeight, RenderImage, Task, TestSupportExt as _,
-    Window, black, div, img,
+    AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, MouseButton, Pixels,
+    RenderImage, Subscription, Task, TestSupportExt as _, Window, anchored, black, canvas,
+    deferred, div, img, point, px,
 };
 use image::{Frame, RgbaImage};
 use neodlp_core::logic::format;
 use neodlp_core::logic::media::Media;
 use neodlp_core::preview::player::{Picture, Player, PreviewError, Status};
+use neodlp_core::preview::source::Source;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// How long the controls stay after the pointer has moved.
+const CONTROLS_STAY: Duration = Duration::from_millis(2500);
+/// After it has left. A dragged handle may come back.
+const CONTROLS_LINGER: Duration = Duration::from_millis(400);
+/// No screen shows more than this, and every picture goes through the memory.
+const MAX_SIZE: (f32, f32) = (3840., 2160.);
 
 #[derive(Default)]
 enum Stage {
@@ -36,50 +50,148 @@ enum Stage {
 
 pub struct Preview {
     media: Option<Media>,
+    /// Whether `media` has anything to play.
+    playable: bool,
     stage: Stage,
     /// What the video shows right now.
     picture: Option<Arc<RenderImage>>,
     volume: f64,
     muted: bool,
-    hovered: bool,
-    controls: FocusHandle,
+    /// The pointer was used a moment ago.
+    active: bool,
+    on_controls: bool,
+    hiding: Option<Task<()>>,
+    focus: FocusHandle,
+    fullscreen: Fullscreen,
+    /// Of the pictures, in pixels of the screen.
+    size: (u32, u32),
     /// Opens the player and follows it.
     following: Option<Task<()>>,
+    _bounds: Subscription,
+}
+
+/// The system changes the window some time after it was asked, or on its own.
+#[derive(Default)]
+struct Fullscreen {
+    /// The video fills the window.
+    on: bool,
+    /// The window was made to fill the screen for it.
+    window_asked: bool,
+    /// The window did so.
+    window_seen: bool,
 }
 
 impl Preview {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| this.forget_picture(cx)).detach();
         Self {
             media: None,
+            playable: false,
             stage: Stage::Idle,
             picture: None,
             volume: 1.,
             muted: false,
-            hovered: false,
-            controls: cx.focus_handle(),
+            active: false,
+            on_controls: false,
+            hiding: None,
+            focus: cx.focus_handle().tab_stop(true),
+            fullscreen: Fullscreen::default(),
+            size: (0, 0),
             following: None,
+            _bounds: cx.observe_window_bounds(window, Self::window_changed),
         }
     }
 
     /// Another video ends the one that is playing.
-    pub fn show(&mut self, media: Option<Media>, cx: &mut Context<Self>) {
+    pub fn show(&mut self, media: Option<Media>, window: &mut Window, cx: &mut Context<Self>) {
         if self.media != media {
-            self.stop(cx);
+            self.stop(window, cx);
+            self.playable = media.as_ref().is_some_and(Source::exists);
             self.media = media;
             cx.notify();
         }
     }
 
-    pub fn stop(&mut self, cx: &mut Context<Self>) {
+    pub fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_fullscreen(window, cx);
         if matches!(self.stage, Stage::Idle) {
             return;
         }
         self.stage = Stage::Idle;
         self.following = None;
-        self.hovered = false;
+        (self.active, self.on_controls, self.hiding) = (false, false, None);
         self.forget_picture(cx);
         cx.notify();
+    }
+
+    fn enter_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fullscreen.on = true;
+        self.fullscreen.window_seen = window.is_fullscreen();
+        if !window.is_fullscreen() {
+            self.fullscreen.window_asked = true;
+            window.toggle_fullscreen();
+        }
+        // Escape has to work after the button is gone.
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn leave_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.fullscreen.on) {
+            self.restore_window(window);
+            cx.notify();
+        }
+    }
+
+    fn restore_window(&mut self, window: &mut Window) {
+        if self.fullscreen.window_asked && window.is_fullscreen() {
+            self.fullscreen.window_asked = false;
+            window.toggle_fullscreen();
+        }
+    }
+
+    fn window_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_fullscreen() {
+            self.fullscreen.window_seen = true;
+            if !self.fullscreen.on {
+                // It was left before the window got there.
+                self.restore_window(window);
+            }
+        } else if std::mem::take(&mut self.fullscreen.window_seen) {
+            // Also if the system was asked, such as with its own shortcut.
+            self.fullscreen = Fullscreen::default();
+            cx.notify();
+        }
+    }
+
+    /// Shows the controls for a while.
+    fn touch(&mut self, stay: Duration, cx: &mut Context<Self>) {
+        self.active = true;
+        self.hiding = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(stay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.active = false;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// The player draws exactly as many pixels as there are on the screen.
+    fn resize(&mut self, bounds: Bounds<Pixels>, scale: f32) {
+        let (width, height) = (
+            f32::from(bounds.size.width) * scale,
+            f32::from(bounds.size.height) * scale,
+        );
+        let limit = (MAX_SIZE.0 / width).min(MAX_SIZE.1 / height).min(1.);
+        let side = |side: f32| (side * limit).round() as u32;
+        let size = (side(width), side(height));
+        if size.0 > 0 && size.1 > 0 && size != self.size {
+            self.size = size;
+            if let Stage::Playing { player, .. } = &self.stage {
+                player.set_size(size.0, size.1);
+            }
+        }
     }
 
     /// GPUI keeps its own copy until told otherwise.
@@ -113,9 +225,10 @@ impl Preview {
                 loop {
                     let (picture, status) = feed.next().await;
                     let error = status.error.clone();
+                    let started = status.time > 0.;
                     let shown = this.update(cx, |this, cx| {
                         this.follow(picture, status, cx);
-                        this.picture.is_some()
+                        started || this.picture.is_some()
                     });
                     match (error, shown) {
                         (_, Err(_)) => return,
@@ -146,6 +259,9 @@ impl Preview {
 
     fn play(&mut self, player: Box<dyn Player>, cx: &mut Context<Self>) {
         player.set_volume(self.loudness());
+        if self.size != (0, 0) {
+            player.set_size(self.size.0, self.size.1);
+        }
         let status = Status {
             loading: true,
             ..Default::default()
@@ -187,7 +303,7 @@ impl Preview {
             player.seek(time);
             // The handle stays under the pointer.
             status.time = time;
-            cx.notify();
+            self.touch(CONTROLS_STAY, cx);
         }
     }
 
@@ -200,7 +316,7 @@ impl Preview {
         if let Stage::Playing { player, .. } = &self.stage {
             player.set_volume(self.loudness());
         }
-        cx.notify();
+        self.touch(CONTROLS_STAY, cx);
     }
 
     /// The bar with the buttons.
@@ -226,6 +342,11 @@ impl Preview {
         } else {
             (LucideIcon::Volume2, "Mute")
         };
+        let (fullscreen_icon, fullscreen_label) = if self.fullscreen.on {
+            (LucideIcon::Minimize, "Exit Fullscreen")
+        } else {
+            (LucideIcon::Maximize, "Fullscreen")
+        };
         let time = |time: f64| {
             text::xs(div(), &theme)
                 .flex_none()
@@ -235,7 +356,6 @@ impl Preview {
         div()
             .id("preview-controls")
             .test_support()
-            .track_focus(&self.controls)
             .absolute()
             .left(theme.space(2.))
             .right(theme.space(2.))
@@ -248,8 +368,13 @@ impl Preview {
             .rounded(theme.radius.md)
             .bg(theme.colors.background.opacity(0.85))
             .text_color(theme.colors.foreground)
-            // Clicks beside the buttons don't reach the picture.
-            .occlude()
+            // Presses here don't pause the video. The player below still has to notice the
+            // pointer, or it would hide the controls.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_hover(cx.listener(|this, on_controls, _, cx| {
+                this.on_controls = *on_controls;
+                cx.notify();
+            }))
             .child(
                 button("preview-toggle", icon, label)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
@@ -290,17 +415,28 @@ impl Preview {
                         })),
                 ),
             )
+            .child(
+                button("preview-fullscreen", fullscreen_icon, fullscreen_label).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        if this.fullscreen.on {
+                            this.leave_fullscreen(window, cx);
+                        } else {
+                            this.enter_fullscreen(window, cx);
+                        }
+                    }),
+                ),
+            )
     }
 }
 
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
-        let Some(media) = self.media.as_ref().filter(|media| media.is_youtube()) else {
-            return no_preview("Currently, only YouTube videos can be previewed.", cx)
-                .into_any_element();
+        let Some(media) = self.media.as_ref().filter(|_| self.playable) else {
+            return no_preview("There is no stream that can be previewed.", cx).into_any_element();
         };
-        let radius = theme.radius.lg;
+        let fullscreen = self.fullscreen.on;
+        let radius = if fullscreen { px(0.) } else { theme.radius.lg };
         let background = match &self.picture {
             Some(picture) => img(picture.clone())
                 .absolute()
@@ -381,32 +517,78 @@ impl Render for Preview {
                 (Some(centered(message.into_any_element())), None)
             }
             Stage::Playing { status, .. } => {
-                let used = self.hovered || self.controls.contains_focused(window, cx);
+                // A button keeps the focus after a click, which mustn't keep the controls.
+                let by_keyboard =
+                    window.last_input_was_keyboard() && self.focus.contains_focused(window, cx);
+                let used = self.active || self.on_controls || by_keyboard;
                 let controls = (used || status.paused || status.ended)
                     .then(|| self.controls(&status.clone(), cx));
                 (status.loading.then(spinner), controls)
             }
         };
         let playing = matches!(self.stage, Stage::Playing { .. });
-        div()
-            .id("preview")
-            .test_support()
-            .relative()
-            .w_full()
-            .aspect_ratio(16. / 9.)
+        let measure = {
+            let this = cx.entity();
+            canvas(
+                move |bounds, window, cx| {
+                    let scale = window.scale_factor();
+                    this.update(cx, |this, _| this.resize(bounds, scale));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        };
+        let frame = div().id("preview").track_focus(&self.focus).relative();
+        let frame = dismiss::on_escape(frame, {
+            let this = cx.entity();
+            move |window, cx| {
+                this.update(cx, |this, cx| {
+                    let on = this.fullscreen.on;
+                    this.leave_fullscreen(window, cx);
+                    on
+                })
+            }
+        });
+        let frame = frame
             .rounded(radius)
-            .when(self.picture.is_some(), |frame| frame.bg(black()))
-            .on_hover(cx.listener(|this, hovered, _, cx| {
-                this.hovered = *hovered;
-                cx.notify();
+            .when(self.picture.is_some() || fullscreen, |frame| {
+                frame.bg(black())
+            })
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.touch(CONTROLS_STAY, cx)))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !hovered {
+                    this.touch(CONTROLS_LINGER, cx);
+                }
             }))
             .when(playing, |frame| {
                 frame.on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
             })
+            .child(measure)
             .child(background)
             .children(overlay)
-            .children(controls)
-            .into_any_element()
+            .children(controls);
+        let place = div().w_full().aspect_ratio(16. / 9.);
+        if fullscreen {
+            let viewport = window.viewport_size();
+            let frame = frame
+                .occlude()
+                .w(viewport.width)
+                .h(viewport.height)
+                .test_support();
+            // Without the dialog's own layer it would be painted behind it.
+            let above_dialog = layer_priority(POPUP_PRIORITY);
+            let above = anchored().position(point(px(0.), px(0.))).child(frame);
+            place
+                .child(deferred(above).with_priority(above_dialog))
+                .into_any_element()
+        } else {
+            place
+                .child(frame.size_full().test_support())
+                .into_any_element()
+        }
     }
 }
 
@@ -446,7 +628,7 @@ mod tests {
     use crate::testing::{FakeBackend, click, open_found, settle, video};
     use futures::channel::oneshot;
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-    use gpui_kit::{ElementId, TestAppContext, VisualTestContext, point, px};
+    use gpui_kit::{ElementId, Pixels, Point, TestAppContext, VisualTestContext, point, px};
     use std::rc::Rc;
 
     fn open(cx: &mut TestAppContext) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
@@ -461,7 +643,9 @@ mod tests {
     }
 
     fn told(backend: &FakeBackend) -> Vec<String> {
-        std::mem::take(&mut *backend.played.lock().unwrap())
+        let told = std::mem::take(&mut *backend.played.lock().unwrap());
+        let sizes = |what: &String| !what.starts_with("size ");
+        told.into_iter().filter(sizes).collect()
     }
 
     fn asked(backend: &FakeBackend) -> Vec<String> {
@@ -626,6 +810,44 @@ mod tests {
         );
     }
 
+    fn move_to(position: Point<Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_move(position, None, Default::default());
+        cx.update(|window, cx| window.render_frame(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+
+    /// The bar used to hide the player from the pointer, and so hid itself.
+    #[gpui_kit::test]
+    fn the_controls_stay_while_the_pointer_is_on_them(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        click("preview-play", cx);
+        show_picture(&backend, cx);
+        let frame = cx.update(|window, _| window.find("preview").bounds());
+        move_to(frame.center(), cx);
+        let bar = cx.update(|window, _| window.find("preview-controls").bounds());
+        for step in 0..6 {
+            move_to(bar.center() + point(px(step as f32), px(0.)), cx);
+            assert!(there("preview-controls", cx), "move {step}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_used_control_does_not_keep_the_controls(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        click("preview-play", cx);
+        show_picture(&backend, cx);
+        let frame = cx.update(|window, _| window.find("preview").bounds());
+        move_to(frame.center(), cx);
+        let mute = cx.update(|window, _| window.find("preview-mute").bounds());
+        move_to(mute.center(), cx);
+        cx.simulate_click(mute.center(), Default::default());
+        move_to(frame.origin - point(px(5.), px(5.)), cx);
+        settle(cx);
+        settle(cx);
+        assert!(!there("preview-controls", cx));
+    }
+
     #[gpui_kit::test]
     fn dead_streams_are_replaced_once(cx: &mut TestAppContext) {
         let (_, backend, cx) = open(cx);
@@ -671,11 +893,144 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn only_youtube_has_previews(cx: &mut TestAppContext) {
+    fn every_site_with_streams_has_previews(cx: &mut TestAppContext) {
         let mut media = video();
         media.webpage_url_domain = Some("vimeo.com".into());
+        let (_, backend, cx) = open_found(media, cx);
+        click("open-trimmer", cx);
+        click("preview-play", cx);
+        assert_eq!(asked(&backend).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn without_streams_there_is_no_preview(cx: &mut TestAppContext) {
+        let mut media = video();
+        for format in &mut media.formats {
+            format.url = None;
+        }
         let (_, _, cx) = open_found(media, cx);
         click("open-trimmer", cx);
         assert!(there("trimmer-close", cx) && !there("preview", cx));
+    }
+
+    #[gpui_kit::test]
+    fn sound_alone_plays_over_the_thumbnail(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        click("preview-play", cx);
+        say(&backend, cx, |status| {
+            (status.time, status.duration) = (3., 100.)
+        });
+        assert!(there("trim-preview", cx) && !there("preview-loading", cx));
+        // It has worked, so other streams wouldn't help.
+        say(&backend, cx, |status| status.error = Some("gone".into()));
+        assert_eq!(asked(&backend).len(), 1);
+    }
+
+    fn is_fullscreen(cx: &mut VisualTestContext) -> (bool, bool) {
+        cx.update(|window, _| {
+            let fills = window.find("preview").bounds().size == window.viewport_size();
+            (window.is_fullscreen(), fills)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_video_fills_the_screen_and_comes_back(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        click("preview-play", cx);
+        show_picture(&backend, cx);
+        say(&backend, cx, |status| status.paused = true);
+        assert_eq!(is_fullscreen(cx), (false, false));
+        click("preview-fullscreen", cx);
+        assert_eq!(is_fullscreen(cx), (true, true));
+        cx.update(|window, _| {
+            window.find_by_label("Exit Fullscreen");
+        });
+        click("preview-fullscreen", cx);
+        assert_eq!(is_fullscreen(cx), (false, false));
+
+        // Escape only leaves the fullscreen, and then closes the dialog.
+        click("preview-fullscreen", cx);
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert_eq!(is_fullscreen(cx), (false, false));
+        assert!(!told(&backend).contains(&"stopped".to_owned()));
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(!there("trimmer-close", cx));
+        assert!(told(&backend).contains(&"stopped".to_owned()));
+    }
+
+    #[gpui_kit::test]
+    fn the_fullscreen_ends_with_the_window_and_the_video(cx: &mut TestAppContext) {
+        let (app, backend, cx) = open(cx);
+        click("preview-play", cx);
+        show_picture(&backend, cx);
+        say(&backend, cx, |status| status.paused = true);
+        click("preview-fullscreen", cx);
+        // With the system's own shortcut.
+        cx.update(|window, _| window.toggle_fullscreen());
+        settle(cx);
+        assert_eq!(is_fullscreen(cx), (false, false));
+
+        click("preview-fullscreen", cx);
+        backend.metadata.borrow_mut().as_mut().unwrap().id = Some("other".into());
+        cx.update(|_, cx| {
+            app.downloader
+                .update(cx, |downloader, cx| downloader.request("https://b", cx))
+        });
+        settle(cx);
+        assert!(!cx.update(|window, _| window.is_fullscreen()));
+    }
+
+    #[gpui_kit::test]
+    fn the_pictures_are_as_large_as_the_player(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        click("preview-play", cx);
+        let size = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| {
+                let size = window.find("preview").bounds().size;
+                let side = |side: Pixels| (f32::from(side) * window.scale_factor()).round();
+                format!("size {}x{}", side(size.width), side(size.height))
+            })
+        };
+        let last = |backend: &FakeBackend| {
+            let told = backend.played.lock().unwrap();
+            let sizes = told.iter().filter(|what| what.starts_with("size "));
+            sizes.last().cloned()
+        };
+        assert_eq!(last(&backend), Some(size(cx)));
+        show_picture(&backend, cx);
+        say(&backend, cx, |status| status.paused = true);
+        let small = size(cx);
+        click("preview-fullscreen", cx);
+        assert_ne!(small, size(cx));
+        // The window of this test is higher than any screen.
+        assert_eq!(last(&backend).as_deref(), Some("size 1296x2160"));
+    }
+
+    #[gpui_kit::test]
+    fn the_controls_hide_when_the_pointer_rests(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        click("preview-play", cx);
+        show_picture(&backend, cx);
+        let frame = cx.update(|window, _| window.find("preview").bounds());
+        move_to(frame.center(), cx);
+        assert!(there("preview-controls", cx));
+        for _ in 0..3 {
+            settle(cx);
+        }
+        assert!(!there("preview-controls", cx));
+        // The keyboard finds them again.
+        cx.update(|window, cx| {
+            window.click("trim-stamps", cx);
+        });
+        for _ in 0..20 {
+            cx.simulate_keystrokes("tab");
+            settle(cx);
+            if there("preview-controls", cx) {
+                return;
+            }
+        }
+        panic!("the controls can't be reached");
     }
 }

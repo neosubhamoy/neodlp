@@ -142,6 +142,10 @@ impl Player for FakePlayer {
     fn set_volume(&self, volume: f64) {
         self.told(format!("volume={volume}"));
     }
+
+    fn set_size(&self, width: u32, height: u32) {
+        self.told(format!("size {width}x{height}"));
+    }
 }
 
 impl Drop for FakePlayer {
@@ -391,6 +395,7 @@ fn video_json(id: &str, title: &str) -> Value {
             "filesize_approx": tbr * 1000.0,
             "video_ext": if vcodec == "none" { "none" } else { ext },
             "audio_ext": if acodec == "none" { "none" } else { ext },
+            "url": format!("https://example.com/{id}"), "protocol": "https",
         })
     };
     json!({

@@ -50,7 +50,7 @@ impl Trimmer {
             downloader,
             start,
             end,
-            preview: cx.new(Preview::new),
+            preview: cx.new(|cx| Preview::new(window, cx)),
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -80,7 +80,7 @@ impl Trimmer {
         }
         let media = video(self.downloader.read(cx)).cloned();
         self.preview
-            .update(cx, |preview, cx| preview.show(media, cx));
+            .update(cx, |preview, cx| preview.show(media, window, cx));
         cx.notify();
     }
 
@@ -108,7 +108,8 @@ impl Render for Trimmer {
         let trim = self.trim(cx);
         if !self.dialog.is_open() {
             // However it was closed, nobody sees or hears it any more.
-            self.preview.update(cx, |preview, cx| preview.stop(cx));
+            self.preview
+                .update(cx, |preview, cx| preview.stop(window, cx));
         }
         let preview = self.preview.clone();
         let (start, end) = (self.start.clone(), self.end.clone());
