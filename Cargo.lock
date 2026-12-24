@@ -5699,6 +5699,7 @@ dependencies = [
  "directories",
  "futures-util",
  "image",
+ "indexmap 2.15.0",
  "libc",
  "log",
  "regex",

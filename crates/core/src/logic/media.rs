@@ -3,7 +3,7 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use indexmap::IndexMap;
 
 /// A field of an unexpected type counts as missing, so it can't hide the rest of the result.
 fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
@@ -63,8 +63,8 @@ pub struct Subtitle {
     pub name: Option<String>,
 }
 
-/// Language code to the files available for it.
-pub type Subtitles = BTreeMap<String, Vec<Subtitle>>;
+/// Language code to the files available for it, in the order yt-dlp lists them.
+pub type Subtitles = IndexMap<String, Vec<Subtitle>>;
 
 /// A video, or a playlist whose videos are `entries`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -167,6 +167,15 @@ impl Media {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn subtitles_stay_in_the_order_of_ytdlp() {
+        let json = serde_json::from_str(
+            r#"{"subtitles": {"en": [], "de": [], "ja": [], "ar": []}}"#,
+        );
+        let subtitles = Media::from_json(&json.unwrap()).subtitles.unwrap();
+        assert_eq!(subtitles.keys().collect::<Vec<_>>(), ["en", "de", "ja", "ar"]);
+    }
 
     #[test]
     fn a_video_is_read_from_ytdlp_json() {
