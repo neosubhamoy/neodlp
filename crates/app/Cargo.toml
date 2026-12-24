@@ -22,7 +22,25 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 futures = "0.3"
 log = "0.4"
 serde_json = "1"
+png = "0.18"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+# Both use async-io like GPUI does: zbus's "tokio" feature would break GPUI's file dialogs, which
+# run without a Tokio runtime.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "blocking"] }
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+interprocess = "2.4"
+tray-icon = "=0.29.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["test-support"] }
+
+# Tested everywhere, used on Windows and macOS.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+interprocess = "2.4"

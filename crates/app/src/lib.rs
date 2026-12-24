@@ -4,6 +4,7 @@ pub mod assets;
 pub mod backend;
 pub mod bridge;
 pub mod lifecycle;
+pub mod services;
 pub mod state;
 #[cfg(test)]
 mod testing;
