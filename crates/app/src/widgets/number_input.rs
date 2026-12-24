@@ -237,7 +237,7 @@ mod tests {
             input.focus_handle(cx).focus(window, cx);
             window.render_frame(cx);
         });
-        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input(new);
         cx.run_until_parked();
     }
