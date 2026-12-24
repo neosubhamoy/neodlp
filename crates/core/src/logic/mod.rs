@@ -5,3 +5,4 @@ pub mod format;
 pub mod formats;
 pub mod media;
 pub mod paginate;
+pub mod selection;
