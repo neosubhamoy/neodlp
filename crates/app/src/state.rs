@@ -5,13 +5,12 @@ use crate::backend::Backend;
 use crate::images::Images;
 use crate::pages::downloader::state::Downloader;
 use crate::pages::library::state::Library;
+use crate::settings::SettingsState;
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
 use neodlp_core::downloader::manager::{LogLevel, ProgressEvent};
 use neodlp_core::downloader::repo::DownloadState;
-use neodlp_core::kv::KvPairs;
 use neodlp_core::logic::events::{Download, Downloads, Finished};
 use neodlp_core::logic::library::is_ongoing;
-use neodlp_core::settings::Settings;
 use neodlp_core::tools::pot::PotStatus;
 use neodlp_core::tools::ytdlp::Platform;
 use neodlp_core::websocket::WsStatus;
@@ -168,14 +167,6 @@ impl DownloadList {
         }
         None
     }
-}
-
-/// The saved settings; the defaults until they are loaded.
-#[derive(Debug, Default)]
-pub struct SettingsState {
-    pub values: Settings,
-    pub uses_defaults: bool,
-    pub kv: KvPairs,
 }
 
 #[derive(Debug, Clone)]

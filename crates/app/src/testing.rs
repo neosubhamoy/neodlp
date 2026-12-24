@@ -9,11 +9,14 @@ use futures::channel::oneshot;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 use image::RgbaImage;
-use neodlp_core::downloader::manager::StartParams;
+use neodlp_core::downloader::manager::{Paths, StartParams};
 use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
 use neodlp_core::kv::KvPairs;
+use neodlp_core::links::Browser;
 use neodlp_core::logic::media::Media;
+use neodlp_core::settings::Settings;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use neodlp_core::websocket::WsStatus;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::future::ready;
@@ -34,6 +37,15 @@ pub struct FakeBackend {
     /// To pausing, resuming, canceling and removing.
     pub answer: RefCell<Result<(), String>>,
     pub file_exists: Cell<bool>,
+    /// Whether the settings can be saved.
+    pub saving: RefCell<Result<(), String>>,
+    pub resetting: RefCell<Result<(), String>>,
+    pub cleaning: RefCell<Result<usize, String>>,
+    /// The port of the extension server when it can be started.
+    pub extension: RefCell<Result<u16, String>>,
+    /// What each save changed, such as `max_retries=9 theme="dark"`.
+    saved: RefCell<Vec<String>>,
+    pub hold_save: RefCell<Option<oneshot::Receiver<()>>>,
     pub hold_answer: RefCell<Option<oneshot::Receiver<()>>>,
     /// When set, loading or shutting down waits for it.
     pub hold_load: RefCell<Option<oneshot::Receiver<()>>>,
@@ -56,6 +68,12 @@ impl FakeBackend {
             started: RefCell::default(),
             answer: RefCell::new(Ok(())),
             file_exists: Cell::new(true),
+            saving: RefCell::new(Ok(())),
+            resetting: RefCell::new(Ok(())),
+            cleaning: RefCell::new(Ok(2)),
+            extension: RefCell::new(Ok(53511)),
+            saved: RefCell::default(),
+            hold_save: RefCell::default(),
             hold_answer: RefCell::default(),
             hold_metadata: RefCell::default(),
             hold_start: RefCell::default(),
@@ -67,6 +85,10 @@ impl FakeBackend {
 
     pub fn calls(&self) -> Vec<String> {
         self.calls.borrow().clone()
+    }
+
+    pub fn saved(&self) -> Vec<String> {
+        self.saved.borrow().clone()
     }
 
     fn asked(&self, call: String) -> Reply<Result<(), String>> {
@@ -138,6 +160,77 @@ impl Backend for FakeBackend {
         ready(Ok(kv)).boxed()
     }
 
+    fn update_settings(
+        &self,
+        change: Box<dyn FnOnce(&mut Settings) + Send>,
+    ) -> Reply<Result<Settings, String>> {
+        if let Err(e) = &*self.saving.borrow() {
+            return ready(Err(e.clone())).boxed();
+        }
+        let mut loaded = self.loaded.borrow_mut();
+        let settings = &mut loaded.as_mut().expect("nothing is loaded").settings;
+        let before = fields(settings);
+        change(settings);
+        let changed: Vec<_> = fields(settings)
+            .into_iter()
+            .filter(|(key, value)| before[key] != *value)
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect();
+        if !changed.is_empty() {
+            self.saved.borrow_mut().push(changed.join(" "));
+        }
+        after(self.hold_save.take(), Ok(settings.clone()))
+    }
+
+    fn reset_settings(&self) -> Reply<Result<(), String>> {
+        self.called("reset_settings");
+        if let Ok(loaded) = &mut *self.loaded.borrow_mut() {
+            loaded.settings = Settings::default();
+        }
+        ready(self.resetting.borrow().clone()).boxed()
+    }
+
+    fn sync_pot(&self) -> Reply<Result<(), String>> {
+        self.asked("sync_pot".into())
+    }
+
+    fn start_extension_server(&self) -> Reply<Result<WsStatus, String>> {
+        self.called("start_extension_server");
+        let status = self.extension.borrow().clone().map(|port| WsStatus {
+            running: true,
+            port,
+            enabled: true,
+            supported: true,
+            error: None,
+        });
+        after(self.hold_answer.take(), status)
+    }
+
+    fn stop_extension_server(&self) -> Reply<Result<(), String>> {
+        self.asked("stop_extension_server".into())
+    }
+
+    fn set_extension_port(&self, port: u16) -> Reply<Result<(), String>> {
+        self.asked(format!("set_extension_port {port}"))
+    }
+
+    fn download_paths(&self, chosen: &str) -> Paths {
+        let chosen = Some(chosen).filter(|chosen| !chosen.is_empty());
+        Paths {
+            temp_dir: "/tmp/neodlp".into(),
+            download_dir: chosen.unwrap_or("/home/me/Downloads/NeoDLP").into(),
+        }
+    }
+
+    fn clean_temporary(&self) -> Reply<Result<usize, String>> {
+        self.called("clean_temporary");
+        ready(self.cleaning.borrow().clone()).boxed()
+    }
+
+    fn open_in(&self, browser: Browser, url: &str) -> Reply<Result<(), String>> {
+        self.asked(format!("open_in {browser:?} {url}"))
+    }
+
     fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>> {
         self.called(format!("thumbnail {url}"));
         after(self.hold_thumbnail.take(), self.thumbnail.borrow().clone())
@@ -193,6 +286,13 @@ impl Backend for FakeBackend {
 
     fn shutdown_blocking(&self) {
         self.called("shutdown_blocking");
+    }
+}
+
+fn fields(settings: &Settings) -> serde_json::Map<String, Value> {
+    match serde_json::to_value(settings) {
+        Ok(Value::Object(fields)) => fields,
+        other => panic!("not an object: {other:?}"),
     }
 }
 

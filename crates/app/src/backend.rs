@@ -7,15 +7,17 @@ use futures::future::BoxFuture;
 use gpui_kit::App;
 use image::RgbaImage;
 use neodlp_core::app::Core;
-use neodlp_core::downloader::manager::{MetadataParams, StartParams};
+use neodlp_core::downloader::manager::{MetadataParams, Paths, StartParams};
 use neodlp_core::downloader::repo::DownloadState;
 use neodlp_core::images::Thumbnails;
 use neodlp_core::kv::KvPairs;
+use neodlp_core::links::{self, Browser};
 use neodlp_core::logic::media::Media;
 use neodlp_core::logic::startup::download_paths;
 use neodlp_core::paths::AppPaths;
 use neodlp_core::settings::Settings;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use neodlp_core::websocket::WsStatus;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::runtime::Handle;
@@ -52,6 +54,24 @@ pub trait Backend: 'static {
         &self,
         change: Box<dyn FnOnce(&mut KvPairs) + Send>,
     ) -> Reply<Result<KvPairs, String>>;
+    /// Returns all the settings as they are saved now.
+    fn update_settings(
+        &self,
+        change: Box<dyn FnOnce(&mut Settings) + Send>,
+    ) -> Reply<Result<Settings, String>>;
+    /// Also puts the servers back to how they are by default.
+    fn reset_settings(&self) -> Reply<Result<(), String>>;
+    /// Starts, stops or restarts the PO-token server to match the saved settings.
+    fn sync_pot(&self) -> Reply<Result<(), String>>;
+    /// The server the browser extension connects to.
+    fn start_extension_server(&self) -> Reply<Result<WsStatus, String>>;
+    fn stop_extension_server(&self) -> Reply<Result<(), String>>;
+    fn set_extension_port(&self, port: u16) -> Reply<Result<(), String>>;
+    /// Where downloads go if `chosen` is the `download_dir` setting.
+    fn download_paths(&self, chosen: &str) -> Paths;
+    /// Deletes partial files and returns how many there were. Refuses while something downloads.
+    fn clean_temporary(&self) -> Reply<Result<usize, String>>;
+    fn open_in(&self, browser: Browser, url: &str) -> Reply<Result<(), String>>;
     /// Downloads a picture, or reads it from the cache.
     fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>>;
     /// Looks up what a URL has to offer. The answer to a cancelled one is of no use.
@@ -126,13 +146,13 @@ impl Backend for CoreBackend {
         })
     }
 
+    fn download_paths(&self, chosen: &str) -> Paths {
+        let temp = std::env::temp_dir();
+        download_paths(chosen, &self.downloads_dir, &temp, self.flatpak)
+    }
+
     fn set_download_dir(&self, chosen: &str) {
-        let paths = download_paths(
-            chosen,
-            &self.downloads_dir,
-            &std::env::temp_dir(),
-            self.flatpak,
-        );
+        let paths = self.download_paths(chosen);
         // Starts waiting downloads, which needs the runtime.
         let _guard = self.runtime.enter();
         self.core.downloads.set_paths(paths);
@@ -165,6 +185,56 @@ impl Backend for CoreBackend {
     ) -> Reply<Result<KvPairs, String>> {
         let core = self.core.clone();
         self.run(async move { core.kv.update(change).await.map_err(|e| e.to_string()) })
+    }
+
+    fn update_settings(
+        &self,
+        change: Box<dyn FnOnce(&mut Settings) + Send>,
+    ) -> Reply<Result<Settings, String>> {
+        let core = self.core.clone();
+        self.run(async move {
+            let settings = core.settings.update(change).await;
+            settings.map_err(|e| e.to_string())
+        })
+    }
+
+    fn reset_settings(&self) -> Reply<Result<(), String>> {
+        let core = self.core.clone();
+        self.run(async move { core.reset_settings().await })
+    }
+
+    fn sync_pot(&self) -> Reply<Result<(), String>> {
+        let core = self.core.clone();
+        self.run(async move { core.sync_pot().await })
+    }
+
+    fn start_extension_server(&self) -> Reply<Result<WsStatus, String>> {
+        let core = self.core.clone();
+        self.run(async move { core.extension.start().await })
+    }
+
+    fn stop_extension_server(&self) -> Reply<Result<(), String>> {
+        let core = self.core.clone();
+        self.run(async move { core.extension.stop().await.map(|_| ()) })
+    }
+
+    fn set_extension_port(&self, port: u16) -> Reply<Result<(), String>> {
+        let core = self.core.clone();
+        self.run(async move { core.extension.set_port(port).await.map(|_| ()) })
+    }
+
+    fn clean_temporary(&self) -> Reply<Result<usize, String>> {
+        let core = self.core.clone();
+        self.run(async move { core.downloads.clean_temporary().await })
+    }
+
+    fn open_in(&self, browser: Browser, url: &str) -> Reply<Result<(), String>> {
+        let url = url.to_owned();
+        self.run(async move {
+            let opening = tokio::task::spawn_blocking(move || links::open_in(browser, &url));
+            let opened = opening.await.map_err(|e| e.to_string())?;
+            opened.map_err(|e| e.to_string())
+        })
     }
 
     fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>> {

@@ -8,6 +8,7 @@ pub mod images;
 pub mod lifecycle;
 pub mod pages;
 pub mod services;
+pub mod settings;
 pub mod state;
 #[cfg(test)]
 mod testing;

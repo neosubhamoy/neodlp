@@ -43,12 +43,14 @@ use neodlp_app::widgets::choice_card::ChoiceCard;
 use neodlp_app::widgets::number_input::NumberInput;
 use neodlp_app::widgets::pagination_bar::pagination_bar;
 use neodlp_app::widgets::sliding_button::SlidingButton;
-use neodlp_core::downloader::manager::StartParams;
+use neodlp_core::downloader::manager::{Paths, StartParams};
 use neodlp_core::kv::KvPairs;
+use neodlp_core::links::Browser;
 use neodlp_core::logic::media::{Format, Media};
 use neodlp_core::logic::paginate::Page;
-use neodlp_core::settings::{ColorScheme, Theme};
+use neodlp_core::settings::{ColorScheme, Settings, Theme};
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use neodlp_core::websocket::WsStatus;
 use serde_json::json;
 use std::rc::Rc;
 
@@ -125,6 +127,36 @@ impl Backend for Pictures {
         unimplemented!()
     }
     fn update_kv(&self, _: Box<dyn FnOnce(&mut KvPairs) + Send>) -> Reply<Result<KvPairs, String>> {
+        unimplemented!()
+    }
+    fn update_settings(
+        &self,
+        _: Box<dyn FnOnce(&mut Settings) + Send>,
+    ) -> Reply<Result<Settings, String>> {
+        unimplemented!()
+    }
+    fn reset_settings(&self) -> Reply<Result<(), String>> {
+        unimplemented!()
+    }
+    fn sync_pot(&self) -> Reply<Result<(), String>> {
+        unimplemented!()
+    }
+    fn start_extension_server(&self) -> Reply<Result<WsStatus, String>> {
+        unimplemented!()
+    }
+    fn stop_extension_server(&self) -> Reply<Result<(), String>> {
+        unimplemented!()
+    }
+    fn set_extension_port(&self, _: u16) -> Reply<Result<(), String>> {
+        unimplemented!()
+    }
+    fn download_paths(&self, _: &str) -> Paths {
+        Paths::default()
+    }
+    fn clean_temporary(&self) -> Reply<Result<usize, String>> {
+        unimplemented!()
+    }
+    fn open_in(&self, _: Browser, _: &str) -> Reply<Result<(), String>> {
         unimplemented!()
     }
     fn pause_download(&self, _: &str) -> Reply<Result<(), String>> {

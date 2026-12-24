@@ -249,9 +249,7 @@ async fn load(cx: &mut AsyncApp) {
     let plan = plan(&app, &loaded);
     cx.update(|cx| {
         app.settings.update(cx, |settings, cx| {
-            settings.values = loaded.settings;
-            settings.uses_defaults = loaded.uses_defaults;
-            settings.kv = loaded.kv;
+            settings.set_loaded(loaded.settings, loaded.uses_defaults, loaded.kv);
             cx.notify();
         });
         app.downloads.update(cx, |downloads, cx| {
