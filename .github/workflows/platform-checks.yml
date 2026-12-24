@@ -1,5 +1,5 @@
 # Checks for the GPUI rewrite that need Windows or macOS (Phase 0 of the plan), plus the backend
-# tests on both. It only reads the repository and publishes nothing.
+# and app tests on both. It only reads the repository and publishes nothing.
 # Delete the `gpui` job together with spikes/ once its questions are answered.
 name: 🔬 Platform checks
 
@@ -29,14 +29,14 @@ env:
   RUST_VERSION: '1.100.1'
 
 jobs:
-  backend:
-    name: Backend tests (${{ matrix.runner }})
+  tests:
+    name: Tests (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
         runner: [windows-latest, windows-11-arm, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: 🚚 Checkout repository
         uses: actions/checkout@v7
@@ -53,7 +53,28 @@ jobs:
 
       # The Tauri app is left out: it needs the built frontend and every bundled binary.
       - name: 🧪 Test
-        run: cargo test --locked -p neodlp-core -p neodlp-msghost
+        run: cargo test --locked -p neodlp-core -p neodlp-msghost -p neodlp-app
+
+      # The bundled programs are missing here, which the app has to survive.
+      - name: 🖥️ Start the app twice
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          cargo build --locked -p neodlp-app
+          APP=src-tauri/target/debug/neodlp-app
+          "$APP" > app.log 2>&1 &
+          FIRST=$!
+          sleep 10
+          kill -0 $FIRST || { echo "::error::The app ended by itself"; cat app.log; exit 1; }
+          # A second launch that keeps running would mean two apps.
+          "$APP" > second.log 2>&1 &
+          SECOND=$!
+          sleep 5
+          if kill -0 $SECOND 2>/dev/null; then echo "::error::The second launch didn't end"; CODE=1; fi
+          kill -0 $FIRST || { echo "::error::The second launch ended the first"; CODE=1; }
+          kill $FIRST $SECOND 2>/dev/null || true
+          cat app.log second.log
+          exit ${CODE:-0}
 
   gpui:
     name: GPUI (${{ matrix.runner }})
