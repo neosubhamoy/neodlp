@@ -1,9 +1,12 @@
 //! A backend that only records what it is asked to do.
 
 use crate::backend::{Backend, Loaded, Reply};
-use crate::state::Environment;
+use crate::state::{AppState, Environment};
+use crate::window::MainWindow;
 use futures::FutureExt;
 use futures::channel::oneshot;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use image::RgbaImage;
 use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
 use neodlp_core::kv::KvPairs;
@@ -11,6 +14,7 @@ use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
 use std::cell::RefCell;
 use std::future::ready;
 use std::rc::Rc;
+use std::time::Duration;
 
 pub struct FakeBackend {
     calls: RefCell<Vec<String>>,
@@ -144,5 +148,43 @@ impl Environment {
             flatpak: false,
             version: "1.0.0",
         }
+    }
+}
+
+/// The main window with everything loaded and nothing in it, over a [`FakeBackend`].
+pub fn open_window(
+    cx: &mut TestAppContext,
+) -> (Entity<MainWindow>, AppState, &mut VisualTestContext) {
+    let (window, app, _, cx) = open_window_with(FakeBackend::new(Loaded::default()), cx);
+    (window, app, cx)
+}
+
+pub fn open_window_with(
+    backend: Rc<FakeBackend>,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<MainWindow>,
+    AppState,
+    Rc<FakeBackend>,
+    &mut VisualTestContext,
+) {
+    let app = cx.update(|cx| {
+        let app = AppState::install(backend.clone(), Environment::test(), cx);
+        crate::theme::install(cx);
+        crate::window::bind_keys(cx);
+        app
+    });
+    let (window, cx) = cx.add_window_view(MainWindow::new);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1080.), gpui_kit::px(680.)));
+    settle(cx);
+    (window, app, backend, cx)
+}
+
+/// Lets background work and animations finish, and draws the result.
+pub fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.update(|window, cx| window.render_frame(cx));
     }
 }

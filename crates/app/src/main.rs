@@ -65,6 +65,7 @@ fn main() {
         };
         AppState::install(Rc::new(backend), environment, cx);
         theme::install(cx);
+        window::bind_keys(cx);
         bridge::listen(events, cx).detach();
         lifecycle::listen_to_desktop(desktop, cx).detach();
         match Tray::new(requests, flatpak) {

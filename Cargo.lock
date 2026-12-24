@@ -5680,6 +5680,7 @@ dependencies = [
  "gpuicn",
  "image",
  "interprocess",
+ "jiff 1.1.1",
  "ksni",
  "log",
  "neodlp-core",

@@ -208,7 +208,16 @@ pub trait AnchoredTooltip: ParentElement + Sized {
     /// and hides it when the pointer leaves, presses or scrolls. The element
     /// keeps its own hover, click and focus behavior.
     fn anchored_tooltip(self, build: impl Fn(&mut Window, &mut App) -> AnyView + 'static) -> Self {
-        self.child(anchor(Rc::new(build)))
+        self.anchored_tooltip_at(Placement::Top, build)
+    }
+
+    /// The same on the side of `placement`, or the opposite one when there is no room.
+    fn anchored_tooltip_at(
+        self,
+        placement: Placement,
+        build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) -> Self {
+        self.child(anchor(placement, Rc::new(build)))
     }
 }
 impl<T: ParentElement> AnchoredTooltip for T {}
@@ -300,7 +309,7 @@ fn contains(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
 /// against the frame the pointer moved over: a hitbox inserted during prepaint
 /// is not in that frame's hit test yet, so asking it there always says "not
 /// hovered".
-fn anchor(build: TipBuilder) -> impl IntoElement {
+fn anchor(placement: Placement, build: TipBuilder) -> impl IntoElement {
     gpui_kit::canvas(
         move |trigger, window, cx| {
             let hitbox = window.insert_hitbox(trigger, HitboxBehavior::Normal);
@@ -319,7 +328,7 @@ fn anchor(build: TipBuilder) -> impl IntoElement {
                 .borrow_mut()
                 .insert((handle, view_id), BatchPhase::Prepainting);
             let overlay = view.map(|view| {
-                let mut overlay = bubble(view, trigger, cx).into_any_element();
+                let mut overlay = bubble(view, trigger, placement, cx).into_any_element();
                 overlay.prepaint_as_root(trigger.origin, AvailableSpace::min_size(), window, cx);
                 overlay
             });
@@ -510,7 +519,12 @@ fn dismiss(window: AnyWindowHandle, trigger: Bounds<Pixels>, cx: &mut App) -> bo
 /// The tip placed on its side of the trigger with the arrow drawn from the
 /// edge facing it, at the trigger's center (or as near as the corners allow
 /// when the tip is pushed in from the window edge).
-fn bubble(view: AnyView, trigger: Bounds<Pixels>, cx: &App) -> impl IntoElement {
+fn bubble(
+    view: AnyView,
+    trigger: Bounds<Pixels>,
+    placement: Placement,
+    cx: &App,
+) -> impl IntoElement {
     let theme = UiTheme::read(cx);
     let fill = theme.colors.foreground;
     let stroke = fill;
@@ -519,7 +533,7 @@ fn bubble(view: AnyView, trigger: Bounds<Pixels>, cx: &App) -> impl IntoElement 
     let placed = resolved.clone();
     gpui_kit::deferred(
         Positioner::side(trigger)
-            .placement(Placement::Top)
+            .placement(placement)
             .offset(px(ARROW_DEPTH + ARROW_GAP))
             .margin(px(EDGE_MARGIN))
             .on_position(move |position| placed.set(Some(position)))
@@ -564,16 +578,33 @@ fn paint_arrow(
     window: &mut Window,
 ) {
     let half = px(ARROW_WIDTH / 2.);
-    let low = bubble.left() + corner + half;
-    let high = bubble.right() - corner - half;
-    if low > high {
-        return;
-    }
-    let x = trigger.center().x.clamp(low, high);
+    // `edge` is the side facing the trigger and `out` a pixel towards it; the arrow sits at
+    // `center` along that side.
+    let sideways = matches!(placement, Placement::Left | Placement::Right);
+    let (low, high, center) = if sideways {
+        (bubble.top(), bubble.bottom(), trigger.center().y)
+    } else {
+        (bubble.left(), bubble.right(), trigger.center().x)
+    };
+    let (low, high) = (low + corner + half, high - corner - half);
+    let center = if low > high {
+        // Too low for the corners; the middle is flat enough.
+        (low + high) / 2.
+    } else {
+        center.clamp(low, high)
+    };
     let (edge, out) = match placement {
         Placement::Top => (bubble.bottom(), px(1.)),
         Placement::Bottom => (bubble.top(), px(-1.)),
-        Placement::Left | Placement::Right => return,
+        Placement::Left => (bubble.right(), px(1.)),
+        Placement::Right => (bubble.left(), px(-1.)),
+    };
+    let at = |along: Pixels, across: Pixels| {
+        if sideways {
+            point(across, along)
+        } else {
+            point(along, across)
+        }
     };
     // The border-colored triangle, then the fill inset by about a pixel
     // along its slanted sides. Both start a pixel inside the bubble, so the
@@ -581,9 +612,9 @@ fn paint_arrow(
     let triangle = |inset: f32| {
         let base = edge - out;
         let mut path = PathBuilder::fill();
-        path.move_to(point(x - half + px(inset), base));
-        path.line_to(point(x + half - px(inset), base));
-        path.line_to(point(x, edge + out * (ARROW_DEPTH - inset)));
+        path.move_to(at(center - half + px(inset), base));
+        path.line_to(at(center + half - px(inset), base));
+        path.line_to(at(center, edge + out * (ARROW_DEPTH - inset)));
         path.close();
         path.build().ok()
     };

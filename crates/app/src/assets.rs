@@ -12,6 +12,18 @@ const FILES: &[File] = &[
         include_bytes!("../assets/icons/close.svg"),
     ),
     (
+        "icons/flag-india.svg",
+        include_bytes!("../assets/icons/flag-india.svg"),
+    ),
+    (
+        "icons/github.svg",
+        include_bytes!("../assets/icons/github.svg"),
+    ),
+    (
+        "icons/logo-arrow.svg",
+        include_bytes!("../assets/icons/logo-arrow.svg"),
+    ),
+    (
         "icons/maximize.svg",
         include_bytes!("../assets/icons/maximize.svg"),
     ),

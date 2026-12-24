@@ -3,6 +3,7 @@
 pub mod assets;
 pub mod backend;
 pub mod bridge;
+pub mod frame;
 pub mod images;
 pub mod lifecycle;
 pub mod services;

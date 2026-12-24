@@ -1,20 +1,32 @@
 //! The main window: its frame, its title bar and the page inside.
 
+use crate::frame::footer::footer;
+use crate::frame::is_narrow;
+use crate::frame::logs::LogViewer;
+use crate::frame::navbar::navbar;
+use crate::frame::sidebar::Sidebar;
 use crate::lifecycle;
-use crate::state::{AppState, Page};
+use crate::state::{AppState, Page, ToastKind};
 use crate::ui::theme::{UiTheme, follow_system};
+use crate::ui::toast::{Notice, ToastState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, CursorStyle, Decorations, Div, Entity, FontWeight, MouseButton, Pixels,
-    ResizeEdge, Rgba, SharedString, Subscription, TestSupportExt as _, Tiling, TitlebarOptions,
-    Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, px, size, svg,
+    App, Context, CursorStyle, Decorations, Div, Entity, FontWeight, KeyBinding, MouseButton,
+    Pixels, ResizeEdge, Rgba, SharedString, Subscription, TestSupportExt as _, Tiling,
+    TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions,
+    div, px, relative, size, svg,
 };
 use neodlp_core::paths::{APP_ID, APP_NAME};
+use std::time::Duration;
+
+gpui_kit::actions!(neodlp, [ToggleSidebar]);
 
 /// The title bar is ours except on macOS.
 const OWN_TITLE_BAR: bool = !cfg!(target_os = "macos");
 const RESIZE_EDGE: Pixels = px(5.);
 const RESIZE_CORNER: Pixels = px(12.);
+/// What happened longer ago than this while the window was closed is no longer news.
+const RECENT: Duration = Duration::from_secs(10);
 
 /// `bounds` is where the window was before, if it was open already.
 pub fn options(bounds: Option<WindowBounds>, cx: &App) -> WindowOptions {
@@ -40,6 +52,16 @@ pub fn options(bounds: Option<WindowBounds>, cx: &App) -> WindowOptions {
         app_id: Some(app_id.into()),
         ..Default::default()
     }
+}
+
+pub fn bind_keys(cx: &mut App) {
+    let toggle_sidebar = if cfg!(target_os = "macos") {
+        "cmd-b"
+    } else {
+        "ctrl-b"
+    };
+    let context = Some("MainWindow");
+    cx.bind_keys([KeyBinding::new(toggle_sidebar, ToggleSidebar, context)]);
 }
 
 /// Shown instead of the app when it can't start, e.g. because the database can't be opened.
@@ -92,6 +114,12 @@ pub struct MainWindow {
     app: AppState,
     /// Pressed on the title bar; the window moves once the pointer does.
     dragging: bool,
+    logs: Entity<LogViewer>,
+    toasts: Entity<ToastState>,
+    /// How many toasts were passed on to `toasts`.
+    toasts_seen: usize,
+    /// Whether a narrow window shows the sidebar over the page.
+    sidebar_over_page: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -101,19 +129,72 @@ impl MainWindow {
             lifecycle::before_closing(window, cx);
             true
         });
-        cx.new(|cx| {
-            let app = AppState::get(cx);
-            let subscriptions = vec![
-                cx.observe(&app.page, |_, _, cx| cx.notify()),
-                cx.observe(&app.settings, |_, _, cx| cx.notify()),
-                follow_system(window, cx),
-            ];
-            Self {
-                app,
-                dragging: false,
-                _subscriptions: subscriptions,
+        cx.new(|cx| Self::new(window, cx))
+    }
+
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let app = AppState::get(cx);
+        let subscriptions = vec![
+            cx.observe(&app.page, |this, _, cx| {
+                this.sidebar_over_page = false;
+                cx.notify();
+            }),
+            cx.observe(&app.settings, |_, _, cx| cx.notify()),
+            cx.observe(&app.sidebar, |_, _, cx| cx.notify()),
+            cx.observe(&app.downloads, |_, _, cx| cx.notify()),
+            cx.observe(&app.tools, |_, _, cx| cx.notify()),
+            cx.observe(&app.toasts, |this, _, cx| this.show_toasts(cx)),
+            follow_system(window, cx),
+        ];
+        let mut this = Self {
+            app,
+            dragging: false,
+            logs: cx.new(LogViewer::new),
+            toasts: cx.new(ToastState::new),
+            toasts_seen: 0,
+            sidebar_over_page: false,
+            _subscriptions: subscriptions,
+        };
+        this.show_toasts(cx);
+        this
+    }
+
+    /// Shows the toasts that this window hasn't shown yet.
+    fn show_toasts(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let toasts = self.app.toasts.read(cx);
+        let new: Vec<_> = toasts
+            .since(self.toasts_seen)
+            .filter(|(_, toast)| now.duration_since(toast.time) < RECENT)
+            .map(|(number, toast)| (number, toast.clone()))
+            .collect();
+        self.toasts_seen = toasts.added();
+        self.toasts.update(cx, |shown, cx| {
+            for (number, toast) in new {
+                let notice = match toast.kind {
+                    ToastKind::Success => Notice::success(toast.title),
+                    ToastKind::Error => Notice::error(toast.title),
+                    ToastKind::Info => Notice::info(toast.title),
+                };
+                shown.push(
+                    format!("toast-{number}"),
+                    notice.description(toast.description),
+                    cx,
+                );
             }
-        })
+        });
+    }
+
+    fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if is_narrow(window) {
+            self.sidebar_over_page = !self.sidebar_over_page;
+            cx.notify();
+        } else {
+            self.app.sidebar.update(cx, |sidebar, cx| {
+                sidebar.open = !sidebar.open;
+                cx.notify();
+            });
+        }
     }
 
     fn title_bar(
@@ -202,6 +283,37 @@ impl MainWindow {
                     window.remove_window();
                 },
             ))
+    }
+
+    fn page(&self, page: Page, cx: &mut Context<Self>) -> Div {
+        let content = div().relative().flex_1().min_h_0().w_full();
+        match page {
+            Page::Settings => content.flex().flex_col().justify_end().child(footer(cx)),
+            // Still to come.
+            Page::Downloader | Page::Library => content,
+        }
+    }
+
+    fn sidebar_over_page(&self, theme: &UiTheme, cx: &mut Context<Self>) -> Div {
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .occlude()
+            .bg(theme.colors.overlay)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.sidebar_over_page = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .h_full()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(Sidebar::new().always_open()),
+            )
     }
 }
 
@@ -326,31 +438,46 @@ impl Render for MainWindow {
         // Some Linux window managers insist on drawing the frame; a second title bar would be silly.
         let own_title_bar = OWN_TITLE_BAR
             && (!cfg!(target_os = "linux") || matches!(decorations, Decorations::Client { .. }));
-        let page = match self.app.page.read(cx) {
-            Page::Downloader => "Downloader",
-            Page::Library => "Library",
-            Page::Settings => "Settings",
-        };
+        let page = *self.app.page.read(cx);
+        let narrow = is_narrow(window);
+        let toggle = cx.listener(|this, _: &(), window, cx| this.toggle_sidebar(window, cx));
         div()
             .relative()
             .flex()
-            .flex_col()
             .size_full()
+            .overflow_hidden()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
             .font_family(theme.fonts.body.clone())
-            .when(own_title_bar, |frame| {
-                frame.child(self.title_bar(&theme, window, cx))
-            })
-            // The pages arrive with the design system.
+            .line_height(relative(1.5))
+            .key_context("MainWindow")
+            .on_action(
+                cx.listener(|this, _: &ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)),
+            )
+            .when(!narrow, |frame| frame.child(Sidebar::new()))
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .child(page),
+                    .min_w_0()
+                    .h_full()
+                    .when(own_title_bar, |column| {
+                        column.child(self.title_bar(&theme, window, cx))
+                    })
+                    .child(navbar(
+                        page,
+                        self.logs.read(cx).dialog(),
+                        move |window, cx| toggle(&(), window, cx),
+                        cx,
+                    ))
+                    .child(self.page(page, cx)),
             )
+            .when(narrow && self.sidebar_over_page, |frame| {
+                frame.child(self.sidebar_over_page(&theme, cx))
+            })
+            .child(self.logs.clone())
+            .child(self.toasts.clone())
             .when_some(
                 match decorations {
                     Decorations::Client { tiling }
@@ -368,6 +495,34 @@ impl Render for MainWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{open_window, settle};
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
+    #[gpui_kit::test]
+    fn toasts_are_shown_once_and_old_ones_not_at_all(cx: &mut TestAppContext) {
+        let (window, app, cx) = open_window(cx);
+        let shown = |cx: &mut VisualTestContext, number: usize| {
+            settle(cx);
+            window.read_with(cx, |window, cx| {
+                window.toasts.read(cx).contains(&format!("toast-{number}"))
+            })
+        };
+        cx.update(|_, cx| app.toast(ToastKind::Info, "First", "", cx));
+        assert!(shown(cx, 0));
+        cx.update(|_, cx| app.toast(ToastKind::Info, "Second", "", cx));
+        assert!(shown(cx, 1));
+
+        // As if the window was closed meanwhile.
+        let reopen = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let again = cx.new(|cx| MainWindow::new(window, cx));
+                again.read(cx).toasts.read(cx).is_empty()
+            })
+        };
+        assert!(!reopen(cx));
+        cx.executor().advance_clock(RECENT);
+        assert!(reopen(cx));
+    }
 
     #[test]
     fn only_free_edges_can_be_dragged() {

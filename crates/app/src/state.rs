@@ -14,10 +14,12 @@ use neodlp_core::tools::ytdlp::Platform;
 use neodlp_core::websocket::WsStatus;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 /// Enough for a long session; without a limit, hours of progress lines would pile up in memory.
 const MAX_LOG_LINES: usize = 5000;
+/// More than fit in the window.
+const MAX_TOASTS: usize = 20;
 
 /// What never changes while the app runs.
 #[derive(Debug, Clone)]
@@ -38,6 +40,7 @@ pub struct AppState {
     pub search: Entity<Search>,
     pub toasts: Entity<Toasts>,
     pub page: Entity<Page>,
+    pub sidebar: Entity<Sidebar>,
     pub images: Entity<Images>,
 }
 
@@ -56,6 +59,7 @@ impl AppState {
             search: cx.new(|_| Search::default()),
             toasts: cx.new(|_| Toasts::default()),
             page: cx.new(|_| Page::default()),
+            sidebar: cx.new(|_| Sidebar { open: true }),
             images: cx.new(|_| Images::default()),
         };
         cx.set_global(state.clone());
@@ -88,13 +92,15 @@ impl AppState {
         description: impl Into<SharedString>,
         cx: &mut App,
     ) {
+        let time = cx.background_executor().now();
         let toast = Toast {
+            time,
             kind,
             title: title.into(),
             description: description.into(),
         };
         self.toasts.update(cx, |toasts, cx| {
-            toasts.0.push(toast);
+            toasts.push(toast);
             cx.notify();
         });
     }
@@ -122,6 +128,14 @@ impl DownloadList {
 
     pub fn iter(&self) -> impl Iterator<Item = &Download> {
         self.loaded.iter().flat_map(Downloads::iter)
+    }
+
+    /// How many are running or waiting to.
+    pub fn ongoing(&self) -> usize {
+        let ongoing = ["starting", "downloading", "queued"];
+        self.iter()
+            .filter(|download| ongoing.contains(&download.record.download_status.as_str()))
+            .count()
     }
 
     pub fn get(&self, id: &str) -> Option<&Download> {
@@ -172,14 +186,19 @@ pub struct LogLine {
 
 /// This session's log, oldest first.
 #[derive(Debug, Default)]
-pub struct Logs(VecDeque<LogLine>);
+pub struct Logs {
+    lines: VecDeque<LogLine>,
+    /// How many lines were ever added, which tells a view how many are new to it.
+    added: usize,
+}
 
 impl Logs {
     fn push(&mut self, level: LogLevel, source: &str, message: String) {
-        if self.0.len() == MAX_LOG_LINES {
-            self.0.pop_front();
+        if self.lines.len() == MAX_LOG_LINES {
+            self.lines.pop_front();
         }
-        self.0.push_back(LogLine {
+        self.added += 1;
+        self.lines.push_back(LogLine {
             time: SystemTime::now(),
             level,
             source: source.into(),
@@ -188,11 +207,28 @@ impl Logs {
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &LogLine> {
-        self.0.iter()
+        self.lines.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    pub fn added(&self) -> usize {
+        self.added
+    }
+
+    /// Counted from the newest line.
+    pub fn latest(&self, index: usize) -> Option<&LogLine> {
+        self.lines.get(self.lines.len().checked_sub(index + 1)?)
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.lines.clear();
     }
 }
 
@@ -204,6 +240,8 @@ pub struct Tools {
     pub extension_server: Option<WsStatus>,
     pub ytdlp_version: Option<String>,
     pub updating_ytdlp: bool,
+    /// A newer version of the app.
+    pub app_update: Option<String>,
 }
 
 /// A search asked for from outside the downloader page: by the browser extension or the library.
@@ -232,19 +270,49 @@ pub enum ToastKind {
 
 #[derive(Debug, Clone)]
 pub struct Toast {
+    pub time: Instant,
     pub kind: ToastKind,
     pub title: SharedString,
     pub description: SharedString,
 }
 
-/// Messages waiting to be shown in the window.
+/// The latest messages for the user, oldest first. The window shows the ones it hasn't yet.
 #[derive(Debug, Default)]
-pub struct Toasts(Vec<Toast>);
+pub struct Toasts {
+    latest: VecDeque<Toast>,
+    added: usize,
+}
 
 impl Toasts {
-    pub fn iter(&self) -> impl Iterator<Item = &Toast> {
-        self.0.iter()
+    fn push(&mut self, toast: Toast) {
+        if self.latest.len() == MAX_TOASTS {
+            self.latest.pop_front();
+        }
+        self.added += 1;
+        self.latest.push_back(toast);
     }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Toast> {
+        self.latest.iter()
+    }
+
+    /// The toasts after the first `seen` ones, each with its number.
+    pub fn since(&self, seen: usize) -> impl Iterator<Item = (usize, &Toast)> {
+        let first = self.added - self.latest.len();
+        (first..)
+            .zip(&self.latest)
+            .skip_while(move |(number, _)| *number < seen)
+    }
+
+    pub fn added(&self) -> usize {
+        self.added
+    }
+}
+
+/// Kept while the window is closed, but not across launches.
+#[derive(Debug)]
+pub struct Sidebar {
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -269,6 +337,41 @@ mod tests {
         assert_eq!(logs.iter().next().unwrap().message, "2");
         logs.clear();
         assert_eq!(logs.iter().count(), 0);
+    }
+
+    #[test]
+    fn the_log_knows_its_newest_lines_and_how_many_there_were() {
+        let mut logs = Logs::default();
+        for i in 0..3 {
+            logs.push(LogLevel::Info, "S", i.to_string());
+        }
+        assert_eq!(logs.latest(0).unwrap().message, "2");
+        assert_eq!(logs.latest(2).unwrap().message, "0");
+        assert!(logs.latest(3).is_none());
+        logs.clear();
+        assert!(logs.latest(0).is_none());
+        assert_eq!((logs.len(), logs.added()), (0, 3));
+    }
+
+    #[test]
+    fn toasts_are_numbered_and_old_ones_forgotten() {
+        let mut toasts = Toasts::default();
+        for i in 0..MAX_TOASTS + 3 {
+            toasts.push(Toast {
+                time: Instant::now(),
+                kind: ToastKind::Info,
+                title: i.to_string().into(),
+                description: "".into(),
+            });
+        }
+        assert_eq!(toasts.iter().count(), MAX_TOASTS);
+        let new: Vec<_> = toasts.since(MAX_TOASTS + 1).collect();
+        assert_eq!(new.len(), 2);
+        assert!(
+            new.iter()
+                .all(|(number, toast)| toast.title == number.to_string())
+        );
+        assert_eq!(toasts.since(0).next().unwrap().0, 3);
     }
 
     #[test]
