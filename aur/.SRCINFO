@@ -11,6 +11,7 @@ pkgbase = neodlp
 	depends = desktop-file-utils
 	depends = hicolor-icon-theme
 	depends = libglvnd
+	depends = libssl.so=3
 	depends = libxcb
 	depends = libxkbcommon
 	depends = libxkbcommon-x11

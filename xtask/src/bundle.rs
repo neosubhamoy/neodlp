@@ -107,7 +107,8 @@ fn settings(target: Target, staged: &Path) -> Result<BundleSettings, String> {
         license_file: Some(root().join("LICENSE")),
         category: Some(AppCategory::Utility),
         deb: DebianSettings {
-            depends: list(&["ffmpeg", "aria2", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libegl1"]),
+            // OpenSSL is for `neodlp-pot`.
+            depends: list(&["ffmpeg", "aria2", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libegl1", "libssl3"]),
             // The video preview, and drawing with the graphics card.
             recommends: list(&["libmpv2 | libmpv1", "libvulkan1"]),
             provides: replaced.clone(),
@@ -124,6 +125,7 @@ fn settings(target: Target, staged: &Path) -> Result<BundleSettings, String> {
                 "libxkbcommon.so.0()(64bit)",
                 "libxkbcommon-x11.so.0()(64bit)",
                 "libEGL.so.1()(64bit)",
+                "libssl.so.3()(64bit)",
             ]),
             recommends: list(&["libmpv.so.2()(64bit)", "libvulkan.so.1()(64bit)"]),
             provides: replaced.clone(),
@@ -229,7 +231,8 @@ pub fn run(target: Target, version: Option<&str>) -> Result<Vec<PathBuf>, String
                 default_run: None,
             })
             .bundle_settings(settings.clone())
-            .binaries(vec![BundleBinary::new(format!("neodlp{}", target.exe()), true)])
+            // It adds the ending for Windows.
+            .binaries(vec![BundleBinary::new("neodlp".into(), true)])
             .target(target.triple())
             .build()
             .map_err(|e| e.to_string())?;
