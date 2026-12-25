@@ -13,7 +13,7 @@ const ARIA2: &str = "1.37.0";
 const POT: &str = "0.8.1";
 /// LGPL builds, see `packaging/licenses`.
 const MPV_MACOS: &str = "v0.7.3";
-/// Their releases are deleted after a month, so ours is a copy.
+/// A copy from zhongfly/mpv-winbuild, which deletes its releases after a month.
 const MPV_WINDOWS: &str = "20261225-git-af4a2cd749";
 /// mpv doesn't load without it, and not every graphics driver brings it.
 const VULKAN: &str = "1.4.370.0";
@@ -176,7 +176,7 @@ pub fn downloads(target: Target) -> Vec<Download> {
                 Arm64 => ("aarch64", "3a12058644386e2b28db7e594bc73f239f2c5c03da3b027e40006a456c3ea042"),
             };
             let file = format!("mpv-dev-lgpl-{arch}-{MPV_WINDOWS}.7z");
-            Some((github("zhongfly/mpv-winbuild", "2026-12-25-af4a2cd749", &file), sha256, ".dll"))
+            Some((github("neosubhamoy/zhongfly-static-mpv", "2026-12-25-af4a2cd749", &file), sha256, ".dll"))
         }
     };
     all.extend(mpv.map(|(url, sha256, ending)| Download {
