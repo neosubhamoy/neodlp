@@ -260,6 +260,7 @@ impl RenderOnce for Slider {
             });
 
         let buffered = self.buffered.map(|value| {
+            let fraction = span.fraction(value);
             div()
                 .id(ElementId::from(SharedString::from(format!(
                     "{}-buffered",
@@ -270,7 +271,9 @@ impl RenderOnce for Slider {
                 .top(theme.space(1.25))
                 .h(theme.space(1.5))
                 .left(-thumb / 2.)
-                .right(relative(1. - span.fraction(value)))
+                .right(relative(1. - fraction))
+                // Thumbs stop before the end of the bar, but this has to fill it.
+                .mr(-thumb / 2. * fraction)
                 .rounded_full()
                 .bg(colors.primary.opacity(0.35))
         });

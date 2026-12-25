@@ -475,6 +475,8 @@ impl Preview {
             // Presses here don't pause the video. The player below still has to notice the
             // pointer, or it would hide the controls.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // Nor does the wheel change the volume, except in the volume's own area.
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(|this, on_controls, _, cx| {
                 this.on_controls = *on_controls;
                 cx.notify();
@@ -500,25 +502,34 @@ impl Preview {
             )
             .child(time(status.duration))
             .child(
-                button("preview-mute", volume_icon, volume_label).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let silent = this.loudness() == 0.;
-                        // Unmuting has to be heard.
-                        let volume = if this.volume == 0. { 1. } else { this.volume };
-                        this.set_volume(volume, !silent, cx);
-                    },
-                )),
-            )
-            .child(
-                div().w(theme.space(14.)).flex_none().child(
-                    Slider::new("preview-volume")
-                        .aria_label("Volume")
-                        .step(5.)
-                        .value(loudness * 100.)
-                        .on_change(cx.listener(|this, values: &[f64], _, cx| {
-                            this.set_volume(values[0] / 100., false, cx);
-                        })),
-                ),
+                div()
+                    .id("preview-volume-area")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(theme.space(2.))
+                    .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
+                    .child(
+                        button("preview-mute", volume_icon, volume_label).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                let silent = this.loudness() == 0.;
+                                // Unmuting has to be heard.
+                                let volume = if this.volume == 0. { 1. } else { this.volume };
+                                this.set_volume(volume, !silent, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        div().w(theme.space(14.)).flex_none().child(
+                            Slider::new("preview-volume")
+                                .aria_label("Volume")
+                                .step(5.)
+                                .value(loudness * 100.)
+                                .on_change(cx.listener(|this, values: &[f64], _, cx| {
+                                    this.set_volume(values[0] / 100., false, cx);
+                                })),
+                        ),
+                    ),
             )
             .child(
                 button("preview-fullscreen", fullscreen_icon, fullscreen_label).on_click(
@@ -1136,6 +1147,46 @@ mod tests {
         // Touchpads send many small steps.
         scroll("preview", ScrollDelta::Pixels(point(px(0.), px(-12.))), cx);
         assert_eq!(told(&backend), ["volume=0.94"]);
+    }
+
+    #[gpui_kit::test]
+    fn on_the_control_bar_the_wheel_only_works_at_the_volume(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        say(&backend, cx, |status| status.paused = true);
+        for (id, heard) in [
+            ("preview-toggle", false),
+            ("preview-time", false),
+            ("preview-controls", false),
+            ("preview-fullscreen", false),
+            ("preview-mute", true),
+            ("preview-volume", true),
+        ] {
+            let position = cx.update(|window, _| window.find(id).bounds().center());
+            cx.simulate_mouse_move(position, None, Default::default());
+            settle(cx);
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Lines(point(0., -3.)),
+                ..Default::default()
+            });
+            settle(cx);
+            assert_eq!(!told(&backend).is_empty(), heard, "at {id}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_bar_is_full_once_everything_is_loaded(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        say(&backend, cx, |status| {
+            (status.buffered, status.paused) = (100., true)
+        });
+        let (bar, loaded) = cx.update(|window, _| {
+            let loaded = window.find("preview-time-buffered").bounds();
+            (window.find("preview-time").bounds(), loaded)
+        });
+        assert_eq!(loaded.right(), bar.right());
     }
 
     #[gpui_kit::test]

@@ -643,6 +643,7 @@ impl Session {
                 (c"paused-for-cache", FORMAT_FLAG),
                 (c"seeking", FORMAT_FLAG),
                 (c"eof-reached", FORMAT_FLAG),
+                (c"demuxer-cache-idle", FORMAT_FLAG),
                 (c"hwdec-current", FORMAT_STRING),
             ] {
                 (self.mpv.observe_property)(self.handle, 0, name.as_ptr(), format);
@@ -681,7 +682,7 @@ impl Session {
         }
         let folder = cache.start_over()?;
         waiting.opening = true;
-        feed.update(|status| status.buffered = status.time);
+        (waiting.last_loaded, waiting.idle) = (status.time, false);
         self.command(&["set", "demuxer-cache-dir", &folder], true)?;
         self.command(&["set", "cache-secs", READ_AHEAD], true)?;
         self.command(&["set", "start", &status.time.to_string()], true)?;
@@ -767,6 +768,9 @@ impl Session {
             if !self.handle_events(feed, &mut waiting)? {
                 return Ok(());
             }
+            feed.update(|status| {
+                status.buffered = loaded_until(waiting.last_loaded, waiting.idle, status.duration);
+            });
             if std::mem::take(&mut waiting.loaded_more) {
                 self.limit_cache(feed, &mut waiting)?;
             }
@@ -824,7 +828,7 @@ impl Session {
                                 feed.update(|status| match name.as_str() {
                                     "time-pos" => status.time = value.max(0.),
                                     "duration" => status.duration = value,
-                                    "demuxer-cache-time" => status.buffered = value,
+                                    "demuxer-cache-time" => waiting.last_loaded = value,
                                     _ => {}
                                 });
                             }
@@ -835,6 +839,7 @@ impl Session {
                                     "eof-reached" => feed.update(|status| status.ended = value),
                                     "paused-for-cache" => waiting.for_data = value,
                                     "seeking" => waiting.seeking = value,
+                                    "demuxer-cache-idle" => waiting.idle = value,
                                     _ => {}
                                 }
                             }
@@ -895,6 +900,17 @@ impl Session {
     }
 }
 
+/// Up to where a video is loaded, from the last picture there is and whether mpv has stopped loading.
+fn loaded_until(last: f64, idle: bool, duration: f64) -> f64 {
+    // It also stops when enough is loaded for now, which is only close to the end by chance.
+    let rest = if idle { 5. } else { 0.5 };
+    if duration > 0. && last > duration - rest {
+        duration
+    } else {
+        last
+    }
+}
+
 #[derive(Default)]
 struct Waiting {
     opening: bool,
@@ -904,6 +920,10 @@ struct Waiting {
     seeking: bool,
     /// The cache may have grown.
     loaded_more: bool,
+    /// The last picture that is loaded, in seconds.
+    last_loaded: f64,
+    /// mpv isn't loading.
+    idle: bool,
     /// The first error mpv has reported.
     problem: Option<String>,
 }
@@ -934,6 +954,16 @@ mod tests {
             assert!(bytes[..from].iter().all(|byte| *byte == 7));
             assert!(bytes[from..].chunks(4).all(|pixel| pixel == [7, 7, 7, 255]), "{from} {pixels}");
         }
+    }
+
+    /// mpv reports the start of the last picture, and the sound may go on after it.
+    #[test]
+    fn everything_is_loaded_up_to_the_very_end() {
+        assert_eq!(loaded_until(11.97, false, 12.), 12.);
+        assert_eq!(loaded_until(9., true, 12.), 12.);
+        assert_eq!(loaded_until(9., false, 12.), 9., "still loading");
+        assert_eq!(loaded_until(120., true, 600.), 120., "enough for now");
+        assert_eq!(loaded_until(3., true, 0.), 3., "the duration is not known");
     }
 
     #[test]
@@ -1212,7 +1242,7 @@ mod tests {
         let (_folder, url, requests) = large_video().await;
         let previews = previews();
         let player = previews.start(url, vec![("ao", "null".into())], vec![]).unwrap();
-        wait(&*player, "all of it is loaded", |_, status| status.buffered > 11.5).await;
+        wait(&*player, "all of it is loaded", |_, status| status.duration > 0. && status.buffered == status.duration).await;
         // mpv only seeks in a part once it knows where that ends, here with the file.
         tokio::time::sleep(Duration::from_millis(500)).await;
         let before = requests.load(std::sync::atomic::Ordering::SeqCst);
