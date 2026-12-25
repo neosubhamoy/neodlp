@@ -569,8 +569,6 @@ impl Session {
     ) -> Result<(), String> {
         let fixed = [
             ("vo", "libmpv"),
-            // The address comes from yt-dlp already.
-            ("ytdl", "no"),
             ("keep-open", "yes"),
             ("audio-client-name", "NeoDLP"),
             ("audio-fallback-to-null", "yes"),
@@ -584,6 +582,9 @@ impl Session {
         for (name, value) in fixed {
             self.set(name, value)?;
         }
+        // The address comes from yt-dlp already. Builds without Lua, such as the one shipped for
+        // macOS, can't ask it again and don't have the option.
+        let _ = self.set("ytdl", "no");
         if let Some(folder) = self.cache.as_mut().map(Cache::start_over).transpose()? {
             // The limits above are then for its table of contents, which stays in memory.
             let kept = self
@@ -973,6 +974,7 @@ mod tests {
         assert!(error.is_none_or(|e| e.starts_with("mpv could not be loaded: ")));
     }
 
+    /// `close` them at the end of a test: the process crashes if it ends while a player still closes.
     fn previews() -> Previews {
         static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1061,20 +1063,24 @@ mod tests {
     #[ignore]
     async fn e2e_a_broken_stream_is_reported() {
         let source = Source { url: "http://127.0.0.1:9/x,y:z".into(), audio: None, headers: vec![], cookies: vec![] };
-        let player = previews().open(&source, None).unwrap();
+        let previews = previews();
+        let player = previews.open(&source, None).unwrap();
         wait(&*player, "an error", |_, status| status.error.is_some() && !status.loading).await;
+        previews.close();
     }
 
     #[tokio::test]
     #[ignore]
     async fn e2e_sound_alone_is_played() {
         let options = vec![("ao", "null".into())];
-        let player = previews().start("av://lavfi:sine=duration=20".into(), options, vec![]).unwrap();
+        let previews = previews();
+        let player = previews.start("av://lavfi:sine=duration=20".into(), options, vec![]).unwrap();
         wait(&*player, "it plays", |picture, status| {
             assert!(picture.is_none());
             status.time > 0.3 && !status.loading
         })
         .await;
+        previews.close();
     }
 
     /// Many videos are louder than what a sound card can play, and so is 5.1 sound made stereo.
@@ -1136,7 +1142,8 @@ mod tests {
         };
         let (url, mut options, lists) = arguments(&source, None);
         options.push(("curl-enabled", curl.into()));
-        let _player = previews().start(url, options, lists).unwrap();
+        let previews = previews();
+        let _player = previews.start(url, options, lists).unwrap();
         let mut request = vec![0; 4096];
         let (mut socket, _) = listener.accept().await.unwrap();
         let length = socket.read(&mut request).await.unwrap();
@@ -1145,12 +1152,14 @@ mod tests {
         assert!(request.contains("X-One: b, c: d\r\n") && request.contains("User-Agent: Test/1\r\n"));
         assert!(request.contains("a=1") && request.contains("b=2,3"));
         assert!(!request.contains("c=4"), "it belongs to another site");
+        previews.close();
     }
 
     #[tokio::test]
     #[ignore]
     async fn e2e_nothing_goes_around_the_proxy() {
         use tokio::io::AsyncReadExt;
+        let previews = previews();
         for (url, expected) in [("http://x.invalid/v.mp4", "GET http://x.invalid"), ("https://x.invalid/v.m3u8", "CONNECT x.invalid:443 ")] {
             for curl in ["yes", "no"] {
                 let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1158,7 +1167,7 @@ mod tests {
                 let source = Source { url: url.into(), audio: None, headers: vec![], cookies: vec![] };
                 let (url, mut options, lists) = arguments(&source, Some(&address));
                 options.push(("curl-enabled", curl.into()));
-                let _player = previews().start(url, options, lists).unwrap();
+                let _player = previews.start(url, options, lists).unwrap();
                 let accepted = tokio::time::timeout(Duration::from_secs(5), proxy.accept()).await;
                 let (mut socket, _) = accepted.expect("the proxy isn't used").unwrap();
                 let mut request = vec![0; 1024];
@@ -1167,6 +1176,7 @@ mod tests {
                 assert!(request.starts_with(expected), "curl={curl}: {request}");
             }
         }
+        previews.close();
     }
 
     /// Answers every request with the file of that name in `folder`, or the asked part of it.
@@ -1344,7 +1354,8 @@ mod tests {
     #[ignore]
     async fn e2e_the_reason_of_a_failure_is_told() {
         let source = Source { url: "http://127.0.0.1:9/v.mp4".into(), audio: None, headers: vec![], cookies: vec![] };
-        let player = previews().open(&source, None).unwrap();
+        let previews = previews();
+        let player = previews.open(&source, None).unwrap();
         let reason = Mutex::new(String::new());
         wait(&*player, "an error", |_, status| {
             *reason.lock().unwrap() = status.error.clone().unwrap_or_default();
@@ -1354,6 +1365,7 @@ mod tests {
         let reason = reason.into_inner().unwrap();
         println!("{reason}");
         assert!(reason.to_lowercase().contains("connect"), "{reason}");
+        previews.close();
     }
 
     #[tokio::test]
@@ -1446,5 +1458,6 @@ mod tests {
         let previews = Previews { card: Some("/dev/dri/nothing".into()), ..previews() };
         let player = test_video(&previews, 20);
         wait(&*player, "a picture", |picture, _| picture.is_some()).await;
+        previews.close();
     }
 }
