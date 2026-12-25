@@ -3,6 +3,8 @@
 # starts it. Needs flatpak, flatpak-builder and a screen (such as xvfb-run).
 #
 #     flatpak.sh <empty working folder> [package_check]
+#
+# SKIP_BUILD=1 only repeats the checks with what is installed.
 set -euo pipefail
 ID=com.neosubhamoy.neodlp
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -23,7 +25,7 @@ PY
 
 cd "$WORK"
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --force-clean --install build "$ID.yml"
+[ -n "${SKIP_BUILD:-}" ] || flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --force-clean --install build "$ID.yml"
 
 echo "== Use the app"
 flatpak run "$ID" > app.log 2>&1 &

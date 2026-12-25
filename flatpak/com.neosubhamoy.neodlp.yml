@@ -1,17 +1,17 @@
 id: com.neosubhamoy.neodlp
 
-runtime: org.gnome.Platform
-runtime-version: "50"
-sdk: org.gnome.Sdk
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
-  - org.freedesktop.Sdk.Extension.node24
 
 command: neodlp
 finish-args:
   - --socket=wayland # Show app window on wayland
   - --socket=fallback-x11 # Fallback to X11 if wayland is not available
-  - --device=dri # Use OpenGL
+  - --socket=pulseaudio # Sound of the video preview
+  - --device=dri # Draw with the graphics card
   - --share=ipc # Needed for good X11 performance
   - --share=network # Allow network access
   - --filesystem=xdg-download # Allow access to downloads folder for storing downloaded files
@@ -19,15 +19,23 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher # Needed for showing tray icon
 
 build-options:
-  append-path: /usr/lib/sdk/node24/bin:/usr/lib/sdk/rust-stable/bin
+  append-path: /usr/lib/sdk/rust-stable/bin
+
+# Only needed while building
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
 
 modules:
-  - shared-modules/libappindicator/libappindicator-gtk3-12.10.json
-
   - name: aria2
     buildsystem: autotools
     config-opts:
       - --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt
+      # It doesn't build with the runtime's Nettle 4
+      - --with-openssl
+      - --without-gnutls
+      - --without-libnettle
     sources:
       - type: git
         url: https://github.com/aria2/aria2.git
@@ -37,6 +45,41 @@ modules:
         commands:
           - autoreconf -i
   
+  # mpv's library plays the video preview
+  - name: libass
+    buildsystem: meson
+    config-opts:
+      - -Dtest=disabled
+    sources:
+      - type: git
+        url: https://github.com/libass/libass.git
+        tag: 0.17.5
+        commit: 4a05d8127f525943ebf45fdc6497c9e665947f0d
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Ddemos=false
+      - -Dtests=false
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      - -Dgpl=false # The library may be used by programs with other licenses
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dmanpage-build=disabled
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        tag: v0.42.0
+        commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+
   - name: neodlp
     buildsystem: simple
     sources:
@@ -44,89 +87,66 @@ modules:
         url: https://github.com/neosubhamoy/neodlp.git
         tag: v0.4.5
         commit: e66da1a155737abd74975a8568916cd92e688fe6
-      # Node.js package sources -> flatpak-node-generator npm -o flatpak/node-sources.json package-lock.json
-      - node-sources.json
       # Rust package sources -> python3 flatpak-cargo-generator.py Cargo.lock -o flatpak/cargo-sources.json
       - cargo-sources.json
       # yt-dlp stable binary sources
       - type: file
         url: https://github.com/yt-dlp/yt-dlp/releases/download/2026.03.17/yt-dlp_linux
         sha256: c2b0189f581fe4a2ddd41954f1bcb7d327db04b07ed0dea97e4f1b3e09b5dd8e
-        dest: src-tauri/binaries
-        dest-filename: yt-dlp-x86_64-unknown-linux-gnu
+        dest: programs
+        dest-filename: yt-dlp
         only-arches:
           - x86_64
       - type: file
         url: https://github.com/yt-dlp/yt-dlp/releases/download/2026.03.17/yt-dlp_linux_aarch64
         sha256: 6bfa19736181da9e2e066f9c767da2f24fdcc5e148fa5034d1feb09132f89ad5
-        dest: src-tauri/binaries
-        dest-filename: yt-dlp-aarch64-unknown-linux-gnu
+        dest: programs
+        dest-filename: yt-dlp
         only-arches:
           - aarch64
       # neodlp-pot stable binary sources
       - type: file
         url: https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-pot-linux-x86_64
         sha256: e7c264a574fa2705b6e5dc62283a8a4e80130f27b9d7e9df44e6b09aa6151a87
-        dest: src-tauri/binaries
-        dest-filename: neodlp-pot-x86_64-unknown-linux-gnu
+        dest: programs
+        dest-filename: neodlp-pot
         only-arches:
           - x86_64
       - type: file
         url: https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-pot-linux-aarch64
         sha256: 4f4a1f681dba45e695e1c14d314517da180a1fd374afd09d634fd80ef6d0284b
-        dest: src-tauri/binaries
-        dest-filename: neodlp-pot-aarch64-unknown-linux-gnu
+        dest: programs
+        dest-filename: neodlp-pot
         only-arches:
           - aarch64
       # deno stable binary archive sources
       - type: archive
-        url: https://github.com/denoland/deno/releases/download/v2.8.0/deno-x86_64-unknown-linux-gnu.zip
-        sha256: be2c8b53c8ca1d66be76feb9b1a524419da708b00d4ca074cf5c633c81c1627b
-        dest: src-tauri/resources/downloads
-        dest-filename: deno-x86_64-unknown-linux-gnu.zip
+        url: https://github.com/denoland/deno/releases/download/v2.9.9/deno-x86_64-unknown-linux-gnu.zip
+        sha256: 96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909
+        dest: programs
+        strip-components: 0
         only-arches:
           - x86_64
       - type: archive
-        url: https://github.com/denoland/deno/releases/download/v2.8.0/deno-aarch64-unknown-linux-gnu.zip
-        sha256: 933a6a7d2985957271cd2085a5a5a1832398aa221a354daab5635196cf2cbbae
-        dest: src-tauri/resources/downloads
-        dest-filename: deno-aarch64-unknown-linux-gnu.zip
-        only-arches:
-          - aarch64
-      # Copy extracted deno binaries to src-tauri/binaries
-      - type: shell
-        commands:
-          - cp src-tauri/resources/downloads/deno src-tauri/binaries/deno-x86_64-unknown-linux-gnu
-        only-arches:
-          - x86_64
-      - type: shell
-        commands:
-          - cp src-tauri/resources/downloads/deno src-tauri/binaries/deno-aarch64-unknown-linux-gnu
+        url: https://github.com/denoland/deno/releases/download/v2.9.9/deno-aarch64-unknown-linux-gnu.zip
+        sha256: 038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1
+        dest: programs
+        strip-components: 0
         only-arches:
           - aarch64
 
     build-options:
       env:
         CARGO_HOME: /run/build/neodlp/cargo
-        XDG_CACHE_HOME: /run/build/neodlp/flatpak-node/cache
-        npm_config_cache: /run/build/neodlp/flatpak-node/npm-cache
-        npm_config_offline: "true"
 
     build-commands:
-      # Install Node.js packages offline
-      - npm ci --offline
-      # Install Rust packages offline
-      - cargo --offline fetch --manifest-path src-tauri/Cargo.toml --verbose
-      # Make sidecar binaries executable
-      - chmod +x src-tauri/binaries/*
-      # Run offline tauri build without bundling
-      - npm run --offline tauri build -- --no-bundle --config src-tauri/tauri.linux-flatpak.conf.json
+      - cargo --offline build --locked --release -p neodlp-app
       # Install app
       - install -Dm644 -t /app/share/metainfo/ com.neosubhamoy.neodlp.metainfo.xml
       - install -Dm644 -t /app/share/applications/ com.neosubhamoy.neodlp.desktop
-      - install -Dm755 -t /app/bin/ src-tauri/target/release/neodlp
-      - install -Dm755 -t /app/bin/ src-tauri/target/release/neodlp-pot
-      - install -Dm755 -t /app/bin/ src-tauri/target/release/deno
+      - install -Dm755 src-tauri/target/release/neodlp-app /app/bin/neodlp
+      - install -Dm755 -t /app/bin/ programs/neodlp-pot
+      - install -Dm755 -t /app/bin/ programs/deno
       # Install icons
       - install -Dm644 src-tauri/icons/32x32.png /app/share/icons/hicolor/32x32/apps/com.neosubhamoy.neodlp.png
       - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/com.neosubhamoy.neodlp.png
@@ -135,7 +155,7 @@ modules:
       # Copy resources
       - mkdir -p /app/lib/neodlp
       - cp -rf src-tauri/resources/plugins/yt-dlp-plugins /app/lib/neodlp
-      - cp src-tauri/target/release/yt-dlp /app/lib/neodlp/yt-dlp
+      - install -Dm755 programs/yt-dlp /app/lib/neodlp/yt-dlp
 
     post-install:
       - install -Dm644 LICENSE /app/share/licenses/com.neosubhamoy.neodlp/LICENSE
