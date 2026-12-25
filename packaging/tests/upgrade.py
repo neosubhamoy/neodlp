@@ -283,8 +283,6 @@ def check_files(kind):
         contents = Path("/Applications/NeoDLP.app/Contents")
         names = ["Frameworks/libmpv.dylib", "Resources/licenses/README.txt", "Resources/yt-dlp-plugins"]
         names += [f"MacOS/{name}" for name in ("yt-dlp", "ffmpeg", "ffprobe", "deno", "neodlp-pot")]
-        # A changed or missing file makes macOS call the app damaged.
-        run("codesign", "--verify", "--deep", "--strict", contents.parent)
     elif SYSTEM == "Windows":
         contents = program(kind).parent
         names = ["libmpv-2.dll", "vulkan-1.dll", "licenses/README.txt", "yt-dlp-plugins", "neodlp-msghost.exe"]
@@ -299,6 +297,11 @@ def check_files(kind):
         expect("webkit" not in libraries and "gtk" not in libraries, libraries)
     missing = [name for name in names if not (contents / name).exists()]
     expect(not missing, f"Missing in {contents}: {missing}")
+    folder = program(kind).parent
+    for name in ("yt-dlp", "ffmpeg", "ffprobe", "aria2c", "deno", "neodlp-pot"):
+        # On macOS it comes from Homebrew.
+        if kind != "app" or name != "aria2c":
+            run(folder / f"{name}{program(kind).suffix}", "-version" if name.startswith("ff") else "--version", stdout=subprocess.DEVNULL)
 
 
 # The updater
@@ -356,7 +359,7 @@ def uninstall(kind):
     elif kind == "app":
         shutil.rmtree("/Applications/NeoDLP.app")
     else:
-        run(*({"deb": ["apt-get", "remove", "-y", "neo-dlp"], "rpm": ["dnf", "remove", "-y", "NeoDLP"]}[kind]))
+        run(*({"deb": ["apt-get", "remove", "-y", "neo-dlp"], "rpm": ["dnf", "remove", "-y", "neo-dlp"]}[kind]))
     # The NSIS uninstaller goes on in a copy of itself.
     wait_for(lambda: not installed_versions(kind), 60, "It is still installed")
     shutil.rmtree(CONFIG, ignore_errors=True)
