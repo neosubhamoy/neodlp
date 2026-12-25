@@ -13,7 +13,14 @@ use std::time::Duration;
 
 /// Not `latest.json`: versions before 0.4.6 read that one, and can't tell which systems a release
 /// needs.
-const MANIFEST: &str = "https://github.com/neosubhamoy/neodlp/releases/latest/download/latest-v2.json";
+const MANIFEST: &str = match TEST_MANIFEST {
+    Some(url) => url,
+    None => "https://github.com/neosubhamoy/neodlp/releases/latest/download/latest-v2.json",
+};
+/// Set while building, for trying real updates with a key and a server of our own. `cargo xtask
+/// bundle` never passes them on.
+const TEST_MANIFEST: Option<&str> = option_env!("NEODLP_TEST_MANIFEST");
+const TEST_KEY: Option<&str> = option_env!("NEODLP_TEST_KEY");
 /// A connection that sends nothing for this long is dead.
 const SILENCE: Duration = Duration::from_secs(30);
 
@@ -51,12 +58,12 @@ impl Verified {
 impl Updater {
     /// `package` is unknown for a program that wasn't packaged. It can't update itself.
     pub fn new(package: Option<Package>) -> Self {
-        Self::with(MANIFEST.into(), signature::PUBLIC_KEY.into(), Target::current(package))
+        Self::with(MANIFEST.into(), TEST_KEY.unwrap_or(signature::PUBLIC_KEY).into(), Target::current(package))
     }
 
     fn with(manifest: String, key: String, target: Target) -> Self {
         let client = reqwest::Client::builder()
-            .https_only(!cfg!(test))
+            .https_only(!cfg!(test) && TEST_MANIFEST.is_none())
             .connect_timeout(SILENCE)
             .read_timeout(SILENCE)
             .build()
