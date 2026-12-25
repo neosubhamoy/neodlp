@@ -19,8 +19,16 @@ impl Source {
     /// `None` if nothing can be played, or not for much longer. `now` is in seconds since 1970.
     ///
     /// yt-dlp lists the best format last, and has already looked at what the user prefers.
-    pub fn find(media: &Media, now: i64) -> Option<Self> {
-        let playable: Vec<_> = media.formats.iter().filter(|format| is_playable(format, now)).collect();
+    /// Streams larger than `max_side` are only used if there are no others. As in "1080p", it is the
+    /// short side.
+    pub fn find(media: &Media, now: i64, max_side: Option<f64>) -> Option<Self> {
+        let mut playable: Vec<_> = media.formats.iter().filter(|format| is_playable(format, now)).collect();
+        if let Some(max) = max_side {
+            let sizes = || playable.iter().filter(|format| has_pictures(format)).map(|format| short_side(format));
+            let smallest = sizes().fold(f64::INFINITY, f64::min);
+            let max = max.max(smallest);
+            playable.retain(|format| !has_pictures(format) || short_side(format) <= max);
+        }
         let of = |kind| playable.iter().copied().filter(move |format| Kind::of(format) == Some(kind));
 
         let audio = of(Kind::Audio).filter(|format| is_none(&format.vcodec)).last().or_else(|| of(Kind::Audio).last());
@@ -37,7 +45,7 @@ impl Source {
 
     /// Whether there is anything to play, even if yt-dlp has to be asked again.
     pub fn exists(media: &Media) -> bool {
-        Self::find(media, 0).is_some()
+        Self::find(media, 0, None).is_some()
     }
 
     fn new(format: &Format, audio: Option<&Format>) -> Self {
@@ -70,6 +78,10 @@ impl Kind {
             (true, true) => None,
         }
     }
+}
+
+fn has_pictures(format: &Format) -> bool {
+    matches!(Kind::of(format), Some(Kind::Both | Kind::Silent))
 }
 
 fn is_none(codec: &Option<String>) -> bool {
@@ -188,7 +200,7 @@ mod tests {
     }
 
     fn find(formats: Vec<Value>) -> Option<Source> {
-        Source::find(&media(formats), NOW)
+        Source::find(&media(formats), NOW, None)
     }
 
     /// The ids of what is played.
@@ -209,6 +221,31 @@ mod tests {
             format("401", 2160, "av01", "none"),
         ];
         assert_eq!(chosen(formats), ("401".into(), Some("high".into())));
+    }
+
+    #[test]
+    fn larger_streams_than_wanted_are_left_out() {
+        let formats = vec![
+            audio("a"),
+            format("both", 360, "avc1", "mp4a"),
+            format("720", 720, "avc1", "none"),
+            format("1080", 1080, "avc1", "none"),
+            with(format("upright", 1920, "avc1", "none"), "width", 1080),
+            format("2160", 2160, "av01", "none"),
+        ];
+        let chosen = |max: f64| {
+            let source = Source::find(&media(formats.clone()), NOW, Some(max)).unwrap();
+            let id = |url: &str| Url::parse(url).unwrap().path().trim_start_matches('/').to_owned();
+            (id(&source.url), source.audio.is_some())
+        };
+        assert_eq!(chosen(4320.), ("2160".into(), true));
+        assert_eq!(chosen(1440.), ("upright".into(), true));
+        assert_eq!(chosen(1079.), ("720".into(), true));
+        assert_eq!(chosen(480.), ("both".into(), false));
+        assert_eq!(chosen(100.), ("both".into(), false), "the smallest there is");
+        // Sound has no size.
+        let song = Source::find(&media(vec![audio("song")]), NOW, Some(360.));
+        assert!(song.unwrap().url.contains("song"));
     }
 
     #[test]

@@ -95,6 +95,7 @@ fn start_backend(runtime: &Runtime) -> Result<(CoreBackend, EventReceiver, bool)
         config_dir: paths.config_dir.clone(),
         resource_dir: paths.resource_dir.clone(),
         home_dir: paths.home_dir.clone(),
+        cache_dir: paths.cache_dir.clone(),
         extension_config: paths.extension_config.clone(),
     };
     let (core, events) = Core::new(core_paths, launcher, database);

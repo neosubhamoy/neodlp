@@ -26,6 +26,7 @@ pub struct CorePaths {
     pub config_dir: PathBuf,
     pub resource_dir: PathBuf,
     pub home_dir: PathBuf,
+    pub cache_dir: PathBuf,
     /// `msghost-config.json`, shared with the native-messaging host.
     pub extension_config: PathBuf,
 }
@@ -83,7 +84,7 @@ impl Core {
             exe_dir: launcher.exe_dir().to_path_buf(),
             data_dir: launcher.data_dir().to_path_buf(),
         };
-        let previews = Previews::new(mpv_libraries(launcher.exe_dir()));
+        let previews = Previews::new(mpv_libraries(launcher.exe_dir()), paths.cache_dir.join("previews"));
         let runner = SidecarRunner::new(launcher);
         let settings = settings::store(pool.clone());
         let kv = kv::store(pool.clone());
@@ -141,13 +142,14 @@ impl Core {
     pub async fn preview(&self, media: Media, fresh: bool) -> Result<Box<dyn Player>, PreviewError> {
         let settings = self.repo.load_settings().await.map_err(|e| e.to_string())?;
         let proxy = preview_proxy(&settings)?;
+        let max_side = self.settings.load().await.map_err(|e| e.to_string())?.preview_max_side();
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let source = match Source::find(&media, now).filter(|_| !fresh) {
+        let source = match Source::find(&media, now, max_side).filter(|_| !fresh) {
             Some(source) => source,
             None => {
                 let url = media.webpage_url.or(media.original_url).ok_or_else(|| "The video has no address".to_string())?;
                 let json = self.downloads.fetch_streams(&url).await?;
-                Source::find(&Media::from_json(&json), now).ok_or_else(|| "There is no stream to play".to_string())?
+                Source::find(&Media::from_json(&json), now, max_side).ok_or_else(|| "There is no stream to play".to_string())?
             }
         };
         let previews = self.previews.clone();
@@ -221,6 +223,7 @@ mod tests {
             config_dir: dir.join("config"),
             resource_dir: dir.join("resources"),
             home_dir: dir.join("home"),
+            cache_dir: dir.join("cache"),
             extension_config,
         };
         let pool = open_database(&paths.config_dir).await.unwrap();

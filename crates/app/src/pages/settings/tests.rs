@@ -291,6 +291,17 @@ fn a_cookies_file_is_picked(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_quality_of_previews_is_chosen_from_a_list(cx: &mut TestAppContext) {
+    let (_, backend, cx) = open_settings(Settings::default(), AppTab::General, cx);
+    let quality = cx.update(|window, _| window.find_by_label("Preview Quality").bounds());
+    cx.simulate_click(quality.center(), Default::default());
+    settle(cx);
+    cx.simulate_keystrokes("down down down enter");
+    settle(cx);
+    assert_eq!(backend.saved(), [r#"preview_format="1080""#]);
+}
+
+#[gpui_kit::test]
 fn the_browser_for_cookies_is_chosen_from_a_list(cx: &mut TestAppContext) {
     let start = with(|s| s.downloads.use_cookies = true);
     let (_, backend, cx) = open_settings(start, AppTab::Cookies, cx);

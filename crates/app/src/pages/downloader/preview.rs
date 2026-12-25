@@ -14,9 +14,9 @@ use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, MouseButton, Pixels,
-    RenderImage, Subscription, Task, TestSupportExt as _, Window, anchored, black, canvas,
-    deferred, div, img, point, px,
+    AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    MouseUpEvent, Pixels, RenderImage, ScrollDelta, ScrollEvent, Subscription, Task,
+    TestSupportExt as _, Window, anchored, black, canvas, deferred, div, img, point, px,
 };
 use image::{Frame, RgbaImage};
 use neodlp_core::logic::format;
@@ -24,12 +24,18 @@ use neodlp_core::logic::media::Media;
 use neodlp_core::preview::player::{Picture, Player, PreviewError, Status};
 use neodlp_core::preview::source::Source;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long the controls stay after the pointer has moved.
 const CONTROLS_STAY: Duration = Duration::from_millis(2500);
 /// After it has left. A dragged handle may come back.
 const CONTROLS_LINGER: Duration = Duration::from_millis(400);
+/// How far the arrow keys go, in seconds.
+const SEEK_STEP: f64 = 10.;
+/// One press of a key, or one notch of the wheel.
+const VOLUME_STEP: f64 = 0.05;
+/// How long the player's own time isn't believed after seeking. It reports the old one for a while.
+const SEEK_PATIENCE: Duration = Duration::from_secs(5);
 /// No screen shows more than this, and every picture goes through the memory.
 const MAX_SIZE: (f32, f32) = (3840., 2160.);
 
@@ -62,6 +68,10 @@ pub struct Preview {
     on_controls: bool,
     hiding: Option<Task<()>>,
     focus: FocusHandle,
+    /// What the pointer has given the focus to, unlike the Tab key.
+    clicked: Option<FocusHandle>,
+    /// Where it was told to go, and when.
+    target: Option<(f64, Instant)>,
     fullscreen: Fullscreen,
     /// Of the pictures, in pixels of the screen.
     size: (u32, u32),
@@ -95,6 +105,8 @@ impl Preview {
             on_controls: false,
             hiding: None,
             focus: cx.focus_handle().tab_stop(true),
+            clicked: None,
+            target: None,
             fullscreen: Fullscreen::default(),
             size: (0, 0),
             following: None,
@@ -118,7 +130,7 @@ impl Preview {
             return;
         }
         self.stage = Stage::Idle;
-        self.following = None;
+        (self.following, self.target) = (None, None);
         (self.active, self.on_controls, self.hiding) = (false, false, None);
         self.forget_picture(cx);
         cx.notify();
@@ -201,10 +213,13 @@ impl Preview {
         }
     }
 
-    fn open(&mut self, cx: &mut Context<Self>) {
+    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(media) = self.media.clone() else {
             return;
         };
+        // The button that started it is about to go.
+        self.focus.focus(window, cx);
+        self.target = None;
         self.stage = Stage::Opening;
         self.forget_picture(cx);
         self.following = Some(cx.spawn(async move |this, cx| {
@@ -275,6 +290,14 @@ impl Preview {
             return;
         };
         *status = new;
+        if let Some((time, since)) = self.target {
+            let waited = cx.background_executor().now() - since;
+            if (status.time - time).abs() < 1. || status.ended || waited >= SEEK_PATIENCE {
+                self.target = None;
+            } else {
+                status.time = time;
+            }
+        }
         let image = picture
             .and_then(|picture| RgbaImage::from_raw(picture.width, picture.height, picture.pixels));
         if let Some(image) = image {
@@ -284,7 +307,87 @@ impl Preview {
         cx.notify();
     }
 
-    fn toggle(&mut self, cx: &mut Context<Self>) {
+    /// Keys for the player, whatever part of the trimmer has the focus.
+    pub fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Playing { status, .. } = &self.stage else {
+            return;
+        };
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let time = status.time;
+        match event.keystroke.key.as_str() {
+            "space" => {
+                let focused = window.focused(cx);
+                let is_ours = focused.is_none()
+                    || focused.as_ref() == Some(&self.focus)
+                    || focused == self.clicked;
+                if !is_ours {
+                    // Someone went to this control with the keyboard to use it.
+                    return;
+                }
+                if !event.is_held {
+                    self.toggle(window, cx);
+                    self.touch(CONTROLS_STAY, cx);
+                }
+            }
+            "f" => {
+                if !event.is_held {
+                    self.toggle_fullscreen(window, cx);
+                }
+            }
+            "right" => self.jump(time + SEEK_STEP, cx),
+            "left" => self.jump(time - SEEK_STEP, cx),
+            "up" => self.change_volume(VOLUME_STEP, cx),
+            "down" => self.change_volume(-VOLUME_STEP, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn jump(&mut self, to: f64, cx: &mut Context<Self>) {
+        let Stage::Playing { status, .. } = &self.stage else {
+            return;
+        };
+        let to = to.min(status.duration).max(0.);
+        if status.duration > 0. && to != status.time {
+            self.seek(to, cx);
+        }
+    }
+
+    fn change_volume(&mut self, by: f64, cx: &mut Context<Self>) {
+        let old = self.loudness();
+        // Without the errors of adding fractions.
+        let new = ((old + by).clamp(0., 1.) * 10_000.).round() / 10_000.;
+        if new == old {
+            self.touch(CONTROLS_STAY, cx);
+        } else {
+            self.set_volume(new, false, cx);
+        }
+    }
+
+    fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let notches = match event.delta {
+            // One notch of a wheel are three lines.
+            ScrollDelta::Lines(lines) => f64::from(lines.y) / 3.,
+            ScrollDelta::Pixels(pixels) => f64::from(f32::from(pixels.y)) / 60.,
+        };
+        if notches != 0. {
+            self.change_volume(notches * VOLUME_STEP, cx);
+            // The dialog stays where it is.
+            cx.stop_propagation();
+        }
+    }
+
+    fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen.on {
+            self.leave_fullscreen(window, cx);
+        } else {
+            self.enter_fullscreen(window, cx);
+        }
+    }
+
+    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &mut self.stage {
             Stage::Playing { player, status } => {
                 let play = status.paused || status.ended;
@@ -294,7 +397,7 @@ impl Preview {
                 player.set_paused(!play);
             }
             Stage::Opening => {}
-            _ => self.open(cx),
+            _ => self.open(window, cx),
         }
     }
 
@@ -303,6 +406,7 @@ impl Preview {
             player.seek(time);
             // The handle stays under the pointer.
             status.time = time;
+            self.target = Some((time, cx.background_executor().now()));
             self.touch(CONTROLS_STAY, cx);
         }
     }
@@ -377,7 +481,7 @@ impl Preview {
             }))
             .child(
                 button("preview-toggle", icon, label)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
             )
             .child(time(status.time))
             .child(
@@ -387,6 +491,7 @@ impl Preview {
                         .range(0., status.duration.max(1.))
                         .step(1.)
                         .value(status.time)
+                        .buffered(status.buffered)
                         .disabled(status.duration <= 0.)
                         .on_change(cx.listener(|this, values: &[f64], _, cx| {
                             this.seek(values[0], cx);
@@ -417,13 +522,7 @@ impl Preview {
             )
             .child(
                 button("preview-fullscreen", fullscreen_icon, fullscreen_label).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        if this.fullscreen.on {
-                            this.leave_fullscreen(window, cx);
-                        } else {
-                            this.enter_fullscreen(window, cx);
-                        }
-                    }),
+                    cx.listener(|this, _, window, cx| this.toggle_fullscreen(window, cx)),
                 ),
             )
     }
@@ -482,7 +581,7 @@ impl Render for Preview {
                     .icon(LucideIcon::Play)
                     .aria_label("Play")
                     .rounded_full()
-                    .on_click(cx.listener(|this, _, _, cx| this.open(cx)));
+                    .on_click(cx.listener(|this, _, window, cx| this.open(window, cx)));
                 (Some(centered(play.into_any_element())), None)
             }
             Stage::Opening => (Some(spinner()), None),
@@ -490,7 +589,7 @@ impl Render for Preview {
                 let retry = Button::new("preview-retry")
                     .size(ButtonSize::Sm)
                     .label("Try Again")
-                    .on_click(cx.listener(|this, _, _, cx| this.open(cx)));
+                    .on_click(cx.listener(|this, _, window, cx| this.open(window, cx)));
                 let message = div()
                     .size_full()
                     .p(theme.space(6.))
@@ -527,6 +626,14 @@ impl Render for Preview {
             }
         };
         let playing = matches!(self.stage, Stage::Playing { .. });
+        if playing
+            && controls.is_none()
+            && self.focus.contains_focused(window, cx)
+            && !self.focus.is_focused(window)
+        {
+            // The focus would go with the button or slider that has it, and with it the keys.
+            self.focus.focus(window, cx);
+        }
         let measure = {
             let this = cx.entity();
             canvas(
@@ -534,7 +641,17 @@ impl Render for Preview {
                     let scale = window.scale_factor();
                     this.update(cx, |this, _| this.resize(bounds, scale));
                 },
-                |_, _, _, _| {},
+                {
+                    let this = cx.entity();
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                            if phase.capture() {
+                                let clicked = window.focused(cx);
+                                this.update(cx, |this, _| this.clicked = clicked);
+                            }
+                        });
+                    }
+                },
             )
             .absolute()
             .top_0()
@@ -564,7 +681,13 @@ impl Render for Preview {
                 }
             }))
             .when(playing, |frame| {
-                frame.on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
+                frame
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))
+                    // Before the sliders and buttons in it.
+                    .capture_key_down(
+                        cx.listener(|this, event, window, cx| this.key(event, window, cx)),
+                    )
+                    .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
             })
             .child(measure)
             .child(background)
@@ -808,6 +931,225 @@ mod tests {
             ["paused=true"],
             "the picture is a button too"
         );
+    }
+
+    fn press(keys: &str, cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes(keys);
+        settle(cx);
+    }
+
+    /// Presses and releases the key, as buttons react to the release.
+    fn space(cx: &mut VisualTestContext) {
+        let keystroke = gpui_kit::Keystroke::parse("space").unwrap();
+        cx.simulate_event(gpui_kit::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+        settle(cx);
+    }
+
+    fn playing(backend: &FakeBackend, cx: &mut VisualTestContext) {
+        click("preview-play", cx);
+        show_picture(backend, cx);
+        say(backend, cx, |status| {
+            (status.time, status.duration) = (50., 100.)
+        });
+        told(backend);
+    }
+
+    fn click_at(id: &'static str, cx: &mut VisualTestContext) {
+        let center = cx.update(|window, _| window.find(id).bounds().center());
+        cx.simulate_mouse_move(center, None, Default::default());
+        cx.simulate_click(center, Default::default());
+        settle(cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_space_bar_always_plays_and_pauses(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        space(cx);
+        assert_eq!(
+            told(&backend),
+            ["paused=true"],
+            "right after it was started"
+        );
+        // Nothing that could take the focus.
+        let corner = cx.update(|window, _| window.find("preview").bounds().origin);
+        say(&backend, cx, |status| status.paused = true);
+        cx.simulate_click(corner - point(px(8.), px(8.)), Default::default());
+        settle(cx);
+        space(cx);
+        assert_eq!(told(&backend), ["paused=false"], "after the dialog");
+        // Whatever was clicked before.
+        for id in [
+            "preview",
+            "preview-mute",
+            "preview-volume",
+            "preview-time",
+            "trim-stamps",
+        ] {
+            say(&backend, cx, |status| status.paused = true);
+            click_at(id, cx);
+            told(&backend);
+            space(cx);
+            assert_eq!(told(&backend), ["paused=false"], "after {id}");
+        }
+    }
+
+    /// The button or slider goes with the controls, and mustn't take the keys with it.
+    #[gpui_kit::test]
+    fn the_keys_still_work_once_the_controls_are_hidden(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        for id in ["preview-mute", "preview-volume"] {
+            let video = cx.update(|window, _| window.find("preview").bounds().center());
+            cx.simulate_mouse_move(video, None, Default::default());
+            settle(cx);
+            click_at(id, cx);
+            let outside = cx.update(|window, _| window.find("trim-stamps").bounds().center());
+            cx.simulate_mouse_move(outside, None, Default::default());
+            cx.executor().advance_clock(CONTROLS_STAY);
+            settle(cx);
+            assert!(!there("preview-controls", cx), "after {id}");
+            told(&backend);
+            space(cx);
+            assert_eq!(told(&backend), ["paused=true"], "after {id}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_button_reached_with_the_keyboard_keeps_the_space_bar(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        say(&backend, cx, |status| status.paused = true);
+        // The first button is the one that plays, the next the position, then the sound.
+        press("tab tab tab", cx);
+        space(cx);
+        assert_eq!(told(&backend), ["volume=0"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_held_space_bar_counts_once(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        for is_held in [false, true, true] {
+            cx.simulate_event(gpui_kit::KeyDownEvent {
+                keystroke: gpui_kit::Keystroke::parse("space").unwrap(),
+                is_held,
+                prefer_character_input: false,
+            });
+        }
+        assert_eq!(told(&backend), ["paused=true"]);
+    }
+
+    #[gpui_kit::test]
+    fn the_arrows_seek_and_change_the_volume(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        // Faster than the player, which still reports the old time.
+        press("right right", cx);
+        say(&backend, cx, |status| status.time = 50.1);
+        press("right", cx);
+        assert_eq!(told(&backend), ["seek 60", "seek 70", "seek 80"]);
+        say(&backend, cx, |status| status.time = 80.);
+        press("left", cx);
+        say(&backend, cx, |status| status.time = 70.);
+        assert_eq!(told(&backend), ["seek 70"]);
+        press("right right right right", cx);
+        assert_eq!(told(&backend), ["seek 80", "seek 90", "seek 100"]);
+        say(&backend, cx, |status| status.time = 4.);
+        cx.executor().advance_clock(Duration::from_secs(10));
+        say(&backend, cx, |status| status.time = 5.);
+        press("left", cx);
+        assert_eq!(told(&backend), ["seek 0"]);
+
+        press("up", cx);
+        assert!(told(&backend).is_empty(), "it is at its loudest");
+        press("down down up", cx);
+        assert_eq!(told(&backend), ["volume=0.95", "volume=0.9", "volume=0.95"]);
+        assert!(there("preview-controls", cx), "so that it can be seen");
+        click("preview-mute", cx);
+        told(&backend);
+        press("up", cx);
+        assert_eq!(told(&backend), ["volume=0.05"], "from silence");
+    }
+
+    #[gpui_kit::test]
+    fn f_fills_the_screen_and_the_keys_still_work_there(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        press("f", cx);
+        assert_eq!(is_fullscreen(cx), (true, true));
+        press("right", cx);
+        space(cx);
+        assert_eq!(told(&backend), ["seek 60", "paused=true"]);
+        press("f", cx);
+        assert_eq!(is_fullscreen(cx), (false, false));
+        press("ctrl-f", cx);
+        assert_eq!(is_fullscreen(cx), (false, false));
+    }
+
+    #[gpui_kit::test]
+    fn typing_a_time_does_not_reach_the_player(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        let field = cx.update(|window, _| window.find_by_label("Trim Start").bounds());
+        cx.simulate_click(field.center(), Default::default());
+        settle(cx);
+        press("left right up down f", cx);
+        space(cx);
+        assert!(told(&backend).is_empty());
+        assert_eq!(is_fullscreen(cx), (false, false));
+    }
+
+    #[gpui_kit::test]
+    fn the_keys_do_nothing_before_it_plays(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        press("f right up", cx);
+        assert_eq!(is_fullscreen(cx), (false, false));
+        assert!(told(&backend).is_empty() && asked(&backend).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn the_mouse_wheel_changes_the_volume(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        let scroll = |id: &'static str, delta: ScrollDelta, cx: &mut VisualTestContext| {
+            let position = cx.update(|window, _| window.find(id).bounds().center());
+            cx.simulate_mouse_move(position, None, Default::default());
+            settle(cx);
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta,
+                ..Default::default()
+            });
+            settle(cx);
+        };
+        // One notch are three lines.
+        scroll("preview", ScrollDelta::Lines(point(0., -3.)), cx);
+        scroll("preview-volume", ScrollDelta::Lines(point(0., -3.)), cx);
+        scroll("preview", ScrollDelta::Lines(point(0., 3.)), cx);
+        assert_eq!(told(&backend), ["volume=0.95", "volume=0.9", "volume=0.95"]);
+        // Touchpads send many small steps.
+        scroll("preview", ScrollDelta::Pixels(point(px(0.), px(-12.))), cx);
+        assert_eq!(told(&backend), ["volume=0.94"]);
+    }
+
+    #[gpui_kit::test]
+    fn the_bar_shows_what_is_loaded(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open(cx);
+        playing(&backend, cx);
+        say(&backend, cx, |status| {
+            (status.buffered, status.paused) = (75., true)
+        });
+        let (bar, loaded) = cx.update(|window, _| {
+            let loaded = window.find("preview-time-buffered").bounds();
+            (window.find("preview-time").bounds(), loaded)
+        });
+        assert!((loaded.right() - bar.left() - bar.size.width * 0.75).abs() < px(6.));
     }
 
     fn move_to(position: Point<Pixels>, cx: &mut VisualTestContext) {

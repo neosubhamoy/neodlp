@@ -79,6 +79,7 @@ pub struct Slider {
     id: ElementId,
     span: Span,
     values: Vec<f64>,
+    buffered: Option<f64>,
     disabled: bool,
     label: Option<SharedString>,
     on_change: Option<ChangeHandler>,
@@ -96,6 +97,7 @@ impl Slider {
                 gap: 0.,
             },
             values: vec![0.],
+            buffered: None,
             disabled: false,
             label: None,
             on_change: None,
@@ -128,6 +130,12 @@ impl Slider {
     pub fn values(mut self, values: Vec<f64>) -> Self {
         assert!(!values.is_empty());
         self.values = values;
+        self
+    }
+
+    /// Shows more faintly how far a video is loaded.
+    pub fn buffered(mut self, value: f64) -> Self {
+        self.buffered = Some(value);
         self
     }
 
@@ -251,6 +259,22 @@ impl RenderOnce for Slider {
                 _ => filled.left(relative(fractions[0])),
             });
 
+        let buffered = self.buffered.map(|value| {
+            div()
+                .id(ElementId::from(SharedString::from(format!(
+                    "{}-buffered",
+                    self.id
+                ))))
+                .test_support()
+                .absolute()
+                .top(theme.space(1.25))
+                .h(theme.space(1.5))
+                .left(-thumb / 2.)
+                .right(relative(1. - span.fraction(value)))
+                .rounded_full()
+                .bg(colors.primary.opacity(0.35))
+        });
+
         let thumbs = handles.iter().enumerate().map(|(index, handle)| {
             let value = values[index];
             let ring = shadow(theme.control().ring);
@@ -356,6 +380,7 @@ impl RenderOnce for Slider {
                     .left(thumb / 2.)
                     .right(thumb / 2.)
                     .child(tracker)
+                    .children(buffered)
                     .child(filled)
                     .children(thumbs),
             );

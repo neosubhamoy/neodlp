@@ -17,6 +17,8 @@ pub struct Status {
     pub time: f64,
     /// 0 until it is known.
     pub duration: f64,
+    /// Up to where it is loaded without a gap, in seconds.
+    pub buffered: f64,
     pub paused: bool,
     /// Waiting for data.
     pub loading: bool,
@@ -71,6 +73,10 @@ pub struct Feed {
 }
 
 impl Feed {
+    pub fn status(&self) -> Status {
+        self.latest.lock().unwrap().status.clone()
+    }
+
     pub fn show(&self, picture: Picture) {
         self.latest.lock().unwrap().picture = Some(picture);
         self.changed.notify_one();

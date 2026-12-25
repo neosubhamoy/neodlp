@@ -1,11 +1,51 @@
-use super::rows::{Set, panel, section, settings, status, switch};
+use super::rows::{Set, panel, section, select, settings, status, switch, watch};
 use crate::settings::save;
+use crate::ui::select::{Select, SelectState};
 use crate::ui::slider::Slider;
 use crate::ui::theme::UiTheme;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div};
+use gpui_kit::{App, Context, Div, Entity, Subscription, Window};
 
-pub fn general(cx: &App) -> Div {
+const PREVIEW_FORMATS: [(&str, &str); 7] = [
+    ("best", "Best Video + Best Audio"),
+    ("2160", "Up to 2160p (4K)"),
+    ("1440", "Up to 1440p"),
+    ("1080", "Up to 1080p"),
+    ("720", "Up to 720p"),
+    ("480", "Up to 480p"),
+    ("360", "Up to 360p"),
+];
+
+pub struct General {
+    preview_format: Entity<SelectState>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl General {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (preview_format, shown) = select(
+            &PREVIEW_FORMATS,
+            |s| &s.preview_format,
+            |s, format| s.preview_format = format,
+            window,
+            cx,
+        );
+        let mut subscriptions = watch(cx);
+        subscriptions.extend(shown);
+        Self {
+            preview_format,
+            _subscriptions: subscriptions,
+        }
+    }
+}
+
+impl Render for General {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        general(&self.preview_format, cx)
+    }
+}
+
+fn general(preview_format: &Entity<SelectState>, cx: &App) -> Div {
     let values = settings(cx);
     let downloads = &values.downloads;
     let (parallel, retries) = (downloads.max_parallel_downloads, downloads.max_retries);
@@ -72,6 +112,18 @@ pub fn general(cx: &App) -> Div {
                 format!("(Current: {retries}) (Default: 5, Maximum: 100)"),
                 cx,
             )),
+            section(
+                "Preview Quality",
+                "Choose which format is played when you preview a video in the trimmer. The best \
+                 one available up to that size is used, always with the best audio (lower ones \
+                 load faster)",
+                cx,
+            )
+            .child(
+                Select::new(preview_format)
+                    .aria_label("Preview Quality")
+                    .w(UiTheme::read(cx).space(57.5)),
+            ),
             section(
                 "Quit on Close",
                 "Wheather to quit the app when the main window is closed, if disabled the app will \

@@ -11,7 +11,7 @@ use crate::ui::slider::Slider;
 use crate::ui::theme::{UiTheme, primitives::text};
 use crate::widgets::number_input::{Changed, NumberInput};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FontWeight, Subscription, Window, div};
+use gpui_kit::{App, Context, Entity, FontWeight, KeyDownEvent, Subscription, Window, div};
 use neodlp_core::logic::format;
 use neodlp_core::logic::media::Media;
 use neodlp_core::logic::selection::Trim;
@@ -84,6 +84,17 @@ impl Trimmer {
         cx.notify();
     }
 
+    /// The player gets the keys that aren't typed into a field.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let typing = [&self.start, &self.end]
+            .iter()
+            .any(|input| input.read(cx).is_typing(window, cx));
+        if !typing {
+            self.preview
+                .update(cx, |preview, cx| preview.key(event, window, cx));
+        }
+    }
+
     fn set(&self, start: f64, end: f64, cx: &mut Context<Self>) {
         self.downloader.update(cx, |downloader, cx| {
             downloader.select(
@@ -113,9 +124,17 @@ impl Render for Trimmer {
         }
         let preview = self.preview.clone();
         let (start, end) = (self.start.clone(), self.end.clone());
+        let space = cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            // Before a button that was clicked last takes it for another click.
+            if event.keystroke.key == "space" {
+                this.key(event, window, cx);
+            }
+        });
+        // The slider for the trimmed part keeps its arrows.
+        let others = cx.listener(Self::key);
         let slide =
             cx.listener(|this, values: &[f64; 2], _, cx| this.set(values[0], values[1], cx));
-        dialog_with(
+        let dialog = dialog_with(
             "trimmer",
             &self.dialog,
             |_, cx| {
@@ -175,7 +194,11 @@ impl Render for Trimmer {
             },
             window,
             cx,
-        )
+        );
+        div()
+            .capture_key_down(space)
+            .on_key_down(others)
+            .child(dialog)
     }
 }
 

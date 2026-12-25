@@ -280,6 +280,7 @@ pub async fn run() {
                 config_dir,
                 resource_dir: app.path().resource_dir()?,
                 home_dir: app.path().home_dir()?,
+                cache_dir: app.path().app_cache_dir()?,
                 extension_config: get_config_path().ok_or("Could not determine config path")?,
             };
             let (core, events) = Core::new(paths, launcher, pool);

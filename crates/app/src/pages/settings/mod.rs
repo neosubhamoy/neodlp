@@ -41,6 +41,7 @@ use commands::Commands;
 use cookies::Cookies;
 use delay::Delay;
 use filesystem::Filesystem;
+use general::General;
 use gpui_icons::LucideIcon;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -153,6 +154,7 @@ const fn tab<T: Copy>(
 
 pub struct SettingsPage {
     ytdlp: Entity<YtDlpCard>,
+    general: Entity<General>,
     filesystem: Entity<Filesystem>,
     network: Entity<Network>,
     cookies: Entity<Cookies>,
@@ -169,6 +171,7 @@ impl SettingsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             ytdlp: cx.new(|cx| YtDlpCard::new(window, cx)),
+            general: cx.new(|cx| General::new(window, cx)),
             filesystem: cx.new(|cx| Filesystem::new(window, cx)),
             network: cx.new(|cx| Network::new(window, cx)),
             cookies: cx.new(|cx| Cookies::new(window, cx)),
@@ -184,7 +187,7 @@ impl SettingsPage {
 
     fn app_tab(&self, tab: AppTab, cx: &App) -> AnyElement {
         match tab {
-            AppTab::General => general::general(cx).into_any_element(),
+            AppTab::General => self.general.clone().into_any_element(),
             AppTab::Appearance => appearance::appearance(cx).into_any_element(),
             AppTab::Filesystem => self.filesystem.clone().into_any_element(),
             AppTab::Formats => formats::formats(cx).into_any_element(),

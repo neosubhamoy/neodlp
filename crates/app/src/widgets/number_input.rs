@@ -8,8 +8,8 @@ use crate::ui::theme::{
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Context, ElementId, Entity, EventEmitter, SharedString, Subscription, Window,
-    div,
+    App, ClickEvent, Context, ElementId, Entity, EventEmitter, Focusable as _, SharedString,
+    Subscription, Window, div,
 };
 
 /// The user chose another number.
@@ -56,6 +56,11 @@ impl NumberInput {
 
     pub fn value(&self) -> f64 {
         self.value
+    }
+
+    /// Whether keys go into the text.
+    pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        self.input.focus_handle(cx).is_focused(window)
     }
 
     /// Doesn't report a change.
@@ -220,7 +225,7 @@ impl Render for NumberInput {
 mod tests {
     use super::*;
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{Focusable as _, TestAppContext, VisualTestContext};
+    use gpui_kit::{TestAppContext, VisualTestContext};
     use std::cell::RefCell;
     use std::rc::Rc;
 

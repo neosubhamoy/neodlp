@@ -48,6 +48,8 @@ pub struct Settings {
     pub download_completion_notification: bool,
     pub quit_on_close: bool,
     pub websocket_port: u16,
+    /// `best`, or the largest size of the video in previews, such as `1080`.
+    pub preview_format: String,
 }
 
 /// On Linux an update asks for the password, except under Flatpak, which has a copy of its own.
@@ -69,7 +71,15 @@ impl Default for Settings {
             download_completion_notification: false,
             quit_on_close: false,
             websocket_port: 53511,
+            preview_format: "best".into(),
         }
+    }
+}
+
+impl Settings {
+    /// The largest short side of the videos in previews.
+    pub fn preview_max_side(&self) -> Option<f64> {
+        self.preview_format.parse::<u32>().ok().map(f64::from)
     }
 }
 
@@ -112,6 +122,8 @@ mod tests {
             "quit_on_close": false, "websocket_port": 53511
         }"#).unwrap();
         expected["ytdlp_auto_update"] = updates_ytdlp_by_default(Platform::current(), is_flatpak()).into();
+        // Newer than the Tauri app.
+        expected["preview_format"] = "best".into();
         assert_eq!(to_value(Settings::default()).unwrap(), expected);
     }
 
@@ -121,6 +133,16 @@ mod tests {
         assert!(updates_ytdlp_by_default(Platform::MacOs, false));
         assert!(updates_ytdlp_by_default(Platform::Linux, true));
         assert!(!updates_ytdlp_by_default(Platform::Linux, false));
+    }
+
+    #[test]
+    fn the_preview_format_is_the_largest_size() {
+        let max = |format: &str| {
+            let stored = json!({"preview_format": format});
+            from_stored::<Settings>(stored.as_object().unwrap()).preview_max_side()
+        };
+        assert_eq!(Settings::default().preview_max_side(), None);
+        assert_eq!((max("best"), max("1080"), max("nonsense")), (None, Some(1080.), None));
     }
 
     #[test]

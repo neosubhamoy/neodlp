@@ -17,6 +17,14 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
+/// About half an hour in 4K.
+const CACHE_LIMIT: u64 = 4 << 30;
+/// How much is loaded in advance, in seconds. All of a long video would be a waste if someone only
+/// looks at its start.
+const READ_AHEAD: &str = "120";
+/// Once the cache is full.
+const READ_AHEAD_FULL: &str = "1";
+
 /// Until the window says how large the player is.
 const FIRST_SIZE: (u32, u32) = (854, 480);
 
@@ -259,6 +267,10 @@ type Running = Vec<(Sender<Message>, JoinHandle<()>)>;
 #[derive(Clone)]
 pub struct Previews {
     libraries: Arc<[PathBuf]>,
+    /// Where players keep what they have loaded, each in a folder of its own.
+    cache: PathBuf,
+    /// In bytes, for each player.
+    cache_limit: u64,
     /// The graphics card to draw on. Without one, mpv draws into memory.
     card: Option<PathBuf>,
     /// `None` once the app is closing.
@@ -267,12 +279,12 @@ pub struct Previews {
 
 impl Previews {
     /// `libraries` is where mpv's may be, best first.
-    pub fn new(libraries: Vec<PathBuf>) -> Self {
+    pub fn new(libraries: Vec<PathBuf>, cache: PathBuf) -> Self {
         #[cfg(target_os = "linux")]
         let card = super::gpu::render_node(Path::new("/sys/class/drm"));
         #[cfg(not(target_os = "linux"))]
         let card = None;
-        Self { libraries: libraries.into(), card, running: Arc::new(Mutex::new(Some(Vec::new()))) }
+        Self { libraries: libraries.into(), cache, cache_limit: CACHE_LIMIT, card, running: Arc::new(Mutex::new(Some(Vec::new()))) }
     }
 
     /// Starts playing. Problems with the stream itself are reported through the feed.
@@ -297,8 +309,15 @@ impl Previews {
         let player = MpvPlayer { feed: feed.clone(), messages: messages.clone() };
         let waker = messages.clone();
         let card = self.card.clone();
+        running.retain(|(_, thread)| !thread.is_finished());
+        if running.is_empty() {
+            // Left behind by a crash.
+            let _ = std::fs::remove_dir_all(&self.cache);
+        }
+        let cache = Cache::new(&self.cache, self.cache_limit);
         let play = move || {
             let result = Session::new(mpv, waker).and_then(|mut session| {
+                session.cache = cache;
                 session.open(&url, &options, &lists, card.as_deref())?;
                 session.play(&inbox, &feed)
             });
@@ -311,7 +330,6 @@ impl Previews {
             }
         };
         let thread = std::thread::Builder::new().name("preview".into()).spawn(play).map_err(|e| e.to_string())?;
-        running.retain(|(_, thread)| !thread.is_finished());
         running.push((messages, thread));
         Ok(Box::new(player))
     }
@@ -394,6 +412,73 @@ fn cookie_file(cookies: &[Cookie]) -> String {
     format!("# Netscape HTTP Cookie File\n{lines}")
 }
 
+/// What a player has loaded, on the disk as videos can be large. Removed when it is dropped.
+struct Cache {
+    folder: PathBuf,
+    /// Every start has a folder of its own in there, as the files of the last one stay for a moment.
+    starts: u32,
+    limit: u64,
+    full: bool,
+}
+
+impl Cache {
+    /// Without a folder, mpv keeps a little in memory.
+    fn new(parent: &Path, limit: u64) -> Option<Self> {
+        let folder = parent.join(ulid::Ulid::generate().to_string());
+        if let Err(e) = std::fs::create_dir_all(&folder) {
+            log::warn!("Previews can't be kept in {}: {e}", folder.display());
+            return None;
+        }
+        // Never more than half of what is free.
+        let limit = free_space(&folder).map_or(limit, |free| limit.min(free / 2));
+        Some(Self { folder, starts: 0, limit, full: false })
+    }
+
+    fn current(&self) -> PathBuf {
+        self.folder.join(self.starts.to_string())
+    }
+
+    /// Returns the folder for the next start.
+    fn start_over(&mut self) -> Result<String, String> {
+        self.starts += 1;
+        self.full = false;
+        let folder = self.current();
+        std::fs::create_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        Ok(folder.to_string_lossy().into_owned())
+    }
+
+    /// mpv only ever adds to its files, also when it has no use for a part any more.
+    fn size(&self) -> u64 {
+        let files = std::fs::read_dir(self.current()).into_iter().flatten().flatten();
+        files.filter_map(|file| std::fs::metadata(file.path()).ok()).map(|file| file.len()).sum()
+    }
+}
+
+impl Drop for Cache {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.folder) {
+            log::warn!("{} is left: {e}", self.folder.display());
+        }
+    }
+}
+
+/// In bytes. Only known on Unix.
+#[cfg(unix)]
+fn free_space(folder: &Path) -> Option<u64> {
+    let path = c_string(folder.to_str()?).ok()?;
+    let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // Safety: the path ends with a zero byte, and the result is only read if it was written.
+    let info = unsafe { (libc::statvfs(path.as_ptr(), info.as_mut_ptr()) == 0).then(|| info.assume_init())? };
+    // The types differ between systems.
+    #[allow(clippy::unnecessary_cast)]
+    Some(info.f_bavail as u64 * info.f_frsize as u64)
+}
+
+#[cfg(not(unix))]
+fn free_space(_: &Path) -> Option<u64> {
+    None
+}
+
 /// Safety: `context` is the `Sender` of a [`Session`], which outlives mpv's use of it.
 unsafe extern "C" fn wake(context: *mut c_void) {
     let _ = (*context.cast::<Sender<Message>>()).send(Message::Wake);
@@ -405,6 +490,10 @@ struct Session {
     handle: Handle,
     renderer: Handle,
     waker: *mut Sender<Message>,
+    /// What is played.
+    url: String,
+    /// Removed after mpv has ended.
+    cache: Option<Cache>,
     /// Boxed, as mpv keeps their addresses. Freed last.
     #[cfg(target_os = "linux")]
     gpu: Option<(Box<Gpu>, Box<Drm>)>,
@@ -442,6 +531,8 @@ impl Session {
             handle,
             renderer: ptr::null_mut(),
             waker,
+            url: String::new(),
+            cache: None,
             #[cfg(target_os = "linux")]
             gpu: None,
         })
@@ -484,12 +575,24 @@ impl Session {
             ("audio-client-name", "NeoDLP"),
             ("audio-fallback-to-null", "yes"),
             ("demuxer-max-bytes", "64MiB"),
-            ("demuxer-max-back-bytes", "16MiB"),
+            ("demuxer-max-back-bytes", "64MiB"),
+            ("demuxer-seekable-cache", "yes"),
+            ("cache-secs", READ_AHEAD),
             ("network-timeout", "20"),
             ("sub", "no"),
         ];
         for (name, value) in fixed {
             self.set(name, value)?;
+        }
+        if let Some(folder) = self.cache.as_mut().map(Cache::start_over).transpose()? {
+            // The limits above are then for its table of contents, which stays in memory.
+            let kept = self
+                .set("demuxer-cache-dir", &folder)
+                .and_then(|_| self.set("demuxer-cache-unlink-files", "whendone"))
+                .and_then(|_| self.set("cache-on-disk", "yes"));
+            if let Err(e) = kept {
+                log::warn!("This version of mpv keeps less of a preview: {e}");
+            }
         }
         // Not every build of mpv has it.
         if let Err(e) = self.set("af", LIMITER) {
@@ -535,6 +638,7 @@ impl Session {
             for (name, format) in [
                 (c"time-pos", FORMAT_DOUBLE),
                 (c"duration", FORMAT_DOUBLE),
+                (c"demuxer-cache-time", FORMAT_DOUBLE),
                 (c"pause", FORMAT_FLAG),
                 (c"paused-for-cache", FORMAT_FLAG),
                 (c"seeking", FORMAT_FLAG),
@@ -554,7 +658,34 @@ impl Session {
             // Unlike in an option, commas and colons have no meaning here.
             self.command(&["change-list", name, "append", value], true)?;
         }
+        self.url = url.to_owned();
         self.command(&["loadfile", url], true)
+    }
+
+    /// Reads no further ahead once the cache is full, and starts over with an empty one when that
+    /// is used up. Nothing else gives the space back.
+    fn limit_cache(&mut self, feed: &Feed, waiting: &mut Waiting) -> Result<(), String> {
+        let Some(cache) = &mut self.cache else { return Ok(()) };
+        if !cache.full {
+            if cache.size() < cache.limit {
+                return Ok(());
+            }
+            cache.full = true;
+            log::info!("The preview's cache is full");
+            return self.command(&["set", "cache-secs", READ_AHEAD_FULL], true);
+        }
+        let status = feed.status();
+        // At the very end there is nothing left to load.
+        if status.buffered > status.time + 1.5 || status.buffered > status.duration - 1. || waiting.any() {
+            return Ok(());
+        }
+        let folder = cache.start_over()?;
+        waiting.opening = true;
+        feed.update(|status| status.buffered = status.time);
+        self.command(&["set", "demuxer-cache-dir", &folder], true)?;
+        self.command(&["set", "cache-secs", READ_AHEAD], true)?;
+        self.command(&["set", "start", &status.time.to_string()], true)?;
+        self.command(&["loadfile", &self.url], true)
     }
 
     fn prepare_drawing(&mut self, card: Option<&Path>) -> Result<(), String> {
@@ -636,6 +767,9 @@ impl Session {
             if !self.handle_events(feed, &mut waiting)? {
                 return Ok(());
             }
+            if std::mem::take(&mut waiting.loaded_more) {
+                self.limit_cache(feed, &mut waiting)?;
+            }
             // Safety: the renderer is valid.
             let new = unsafe { (self.mpv.render_context_update)(self.renderer) } & UPDATE_FRAME != 0;
             waiting.pictures |= new;
@@ -686,9 +820,11 @@ impl Session {
                         match property.format {
                             FORMAT_DOUBLE => {
                                 let value = *property.data.cast::<f64>();
+                                waiting.loaded_more |= name != "duration";
                                 feed.update(|status| match name.as_str() {
                                     "time-pos" => status.time = value.max(0.),
                                     "duration" => status.duration = value,
+                                    "demuxer-cache-time" => status.buffered = value,
                                     _ => {}
                                 });
                             }
@@ -766,6 +902,8 @@ struct Waiting {
     pictures: bool,
     for_data: bool,
     seeking: bool,
+    /// The cache may have grown.
+    loaded_more: bool,
     /// The first error mpv has reported.
     problem: Option<String>,
 }
@@ -806,7 +944,11 @@ mod tests {
     }
 
     fn previews() -> Previews {
-        Previews::new(mpv_libraries(Path::new("/nowhere")))
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/target/test-previews");
+        let cache = target.join(format!("{}-{count}", std::process::id()));
+        Previews::new(mpv_libraries(Path::new("/nowhere")), cache)
     }
 
     /// Generated by mpv, so no file or network is needed.
@@ -824,7 +966,7 @@ mod tests {
         let ffmpeg = ffmpeg.into_iter().find(|path| path.file_name().unwrap().to_string_lossy().starts_with("ffmpeg-"));
         let made = std::process::Command::new(ffmpeg.expect("FFmpeg is missing: npm run download"))
             .args(["-v", "error", "-f", "lavfi", "-i", picture])
-            .args(["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-colorspace", "bt709"])
+            .args(["-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-pix_fmt", "yuv420p", "-colorspace", "bt709"])
             .arg(&video)
             .status();
         assert!(made.unwrap().success());
@@ -997,7 +1139,7 @@ mod tests {
         }
     }
 
-    /// Answers every request with the file of that name in `folder`.
+    /// Answers every request with the file of that name in `folder`, or the asked part of it.
     async fn serve(mut socket: tokio::net::TcpStream, folder: std::path::PathBuf) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut request = Vec::new();
@@ -1008,9 +1150,24 @@ mod tests {
         let request = String::from_utf8_lossy(&request).into_owned();
         let path = request.split(' ').nth(1).unwrap().trim_start_matches('/').to_owned();
         let file = std::fs::read(folder.join(path)).unwrap();
-        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", file.len());
+        let range = request.lines().find_map(|line| line.to_lowercase().strip_prefix("range: bytes=").map(str::to_owned));
+        let from = range.and_then(|range| range.split('-').next().unwrap().parse::<usize>().ok());
+        let (code, from) = from.map_or((200, 0), |from| (206, from.min(file.len())));
+        let (part, all) = (&file[from..], file.len());
+        let head = format!(
+            "HTTP/1.1 {code} OK\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{all}\r\n\
+             Accept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+            part.len(),
+            all - 1,
+        );
         let _ = socket.write_all(head.as_bytes()).await;
-        let _ = socket.write_all(&file).await;
+        // 40 MB/s: faster than a site, but not so fast that a large file is there at once.
+        for some in part.chunks(1 << 20) {
+            if socket.write_all(some).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     }
 
     /// Takes the request to a SOCKS proxy off the connection, and returns the name of the site.
@@ -1028,6 +1185,67 @@ mod tests {
         socket.read_exact(&mut [0; 2]).await?;
         socket.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
         Ok(String::from_utf8(name).unwrap())
+    }
+
+    /// A site with a video too large for a small buffer. Returns its address, and the number of
+    /// requests it gets.
+    async fn large_video() -> (tempfile::TempDir, String, Arc<std::sync::atomic::AtomicUsize>) {
+        let (folder, _) = video_file("testsrc2=size=1280x720:rate=30:duration=12,noise=alls=60:allf=t");
+        let size = std::fs::metadata(folder.path().join("video.mp4")).unwrap().len();
+        assert!(size > 90 << 20, "only {size} bytes");
+        let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/video.mp4", site.local_addr().unwrap());
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (files, count) = (folder.path().to_owned(), requests.clone());
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = site.accept().await {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::spawn(serve(socket, files.clone()));
+            }
+        });
+        (folder, url, requests)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_what_was_loaded_is_not_loaded_again() {
+        let (_folder, url, requests) = large_video().await;
+        let previews = previews();
+        let player = previews.start(url, vec![("ao", "null".into())], vec![]).unwrap();
+        wait(&*player, "all of it is loaded", |_, status| status.buffered > 11.5).await;
+        // mpv only seeks in a part once it knows where that ends, here with the file.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let before = requests.load(std::sync::atomic::Ordering::SeqCst);
+        for time in [10., 0., 6., 2.] {
+            player.seek(time);
+            wait(&*player, "it is there", |_, status| (status.time - time).abs() < 0.5 && !status.loading).await;
+        }
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), before);
+        let folder = previews.cache.clone();
+        let files = || std::fs::read_dir(&folder).map_or(0, |files| files.count());
+        assert_eq!(files(), 1, "in {}", folder.display());
+        previews.close();
+        assert_eq!(files(), 0, "it is gone with the player");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_the_buffer_cannot_fill_the_disk() {
+        let (_folder, url, _) = large_video().await;
+        let previews = Previews { cache_limit: 50 << 20, ..previews() };
+        let player = previews.start(url, vec![("ao", "null".into())], vec![]).unwrap();
+        // It starts over with an empty one, at the same place.
+        let last = std::cell::Cell::new(0.);
+        let emptied = std::cell::Cell::new(false);
+        wait(&*player, "it goes on with a new buffer", |_, status| {
+            assert_eq!(status.error, None);
+            assert!(status.time > last.get() - 0.5, "{} after {}", status.time, last.get());
+            last.set(status.time.max(last.get()));
+            emptied.set(emptied.get() || (status.loading && status.time > 1.));
+            emptied.get() && !status.loading && status.time > 5.
+        })
+        .await;
+        previews.close();
     }
 
     /// The site can only be reached through the proxy. A playlist, as its parts are loaded separately.
