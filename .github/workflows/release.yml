@@ -10,128 +10,121 @@ on:
         default: 'v0.0.0-test'
 
 name: 🚀 Release on GitHub
+permissions:
+  contents: read
+
+env:
+  # Also in checks.yml. Must match the minimum the GPUI crates need.
+  RUST_VERSION: '1.100.1'
+  TAG: ${{ inputs.tag_name || github.ref_name }}
+
 jobs:
-  release:
-    permissions:
-      contents: write
+  build:
     strategy:
-      fail-fast: false
       matrix:
         include:
-          - platform: 'macos-latest'
-            target_platform: 'darwin'
-            target_arch: 'arm64'
-            args: '--target aarch64-apple-darwin --config ./src-tauri/tauri.macos-aarch64.conf.json'
-          - platform: 'macos-latest'
-            target_platform: 'darwin'
-            target_arch: 'x64'
-            args: '--target x86_64-apple-darwin --config ./src-tauri/tauri.macos-x86_64.conf.json'
-          - platform: 'ubuntu-22.04'
-            target_platform: 'linux'
-            target_arch: 'x64'
-            args: '--target x86_64-unknown-linux-gnu --config ./src-tauri/tauri.linux-x86_64.conf.json'
-          - platform: 'ubuntu-22.04-arm'
-            target_platform: 'linux'
-            target_arch: 'arm64'
-            args: '--target aarch64-unknown-linux-gnu --config ./src-tauri/tauri.linux-aarch64.conf.json'
-          - platform: 'windows-latest'
-            target_platform: 'win32'
-            target_arch: 'x64'
-            args: '--target x86_64-pc-windows-msvc --config ./src-tauri/tauri.windows-x86_64.conf.json'
-          - platform: 'windows-11-arm'
-            target_platform: 'win32'
-            target_arch: 'arm64'
-            args: '--target aarch64-pc-windows-msvc --config ./src-tauri/tauri.windows-aarch64.conf.json'
-    runs-on: ${{ matrix.platform }}
+          - { runner: macos-latest, target: macos-arm64 }
+          - { runner: macos-latest, target: macos-x64 }
+          # The packages run on every system with this glibc or a newer one.
+          - { runner: ubuntu-22.04, target: linux-x64 }
+          - { runner: ubuntu-22.04-arm, target: linux-arm64 }
+          - { runner: windows-latest, target: windows-x64 }
+          - { runner: windows-11-arm, target: windows-arm64 }
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: 🚚 Checkout repository
         uses: actions/checkout@v7
 
       - name: 🛠️ Install dependencies
-        if: matrix.platform == 'ubuntu-22.04' || matrix.platform == 'ubuntu-22.04-arm'
+        if: runner.os == 'Linux'
         run: |
-            sudo apt-get update
-            sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev
 
-      - name: 📦 Setup node
-        uses: actions/setup-node@v7
+      - name: 🛠️ Install Rust
+        uses: dtolnay/rust-toolchain@master
         with:
-          node-version: 'lts/*'
-          cache: 'npm'
-
-      - name: 🛠️ install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: 🛠️ Rust cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './ -> src-tauri/target'
+          key: ${{ matrix.target }}
 
-      - name: 🛠️ Install frontend dependencies
-        run: npm ci
-
-      - name: 📥 Download binaries
-        run: npm run download -- ${{ matrix.target_platform }} ${{ matrix.target_arch }}
-
-      - name: 📄 Read and Process CHANGELOG (Unix)
-        if: matrix.platform != 'windows-latest' && matrix.platform != 'windows-11-arm'
-        id: changelog_unix
+      - name: 🔎 Compare the versions
         shell: bash
         run: |
-            if [ -f CHANGELOG.md ]; then
-                # Extract version number from tag
-                VERSION_NUM=$(echo "${{ inputs.tag_name || github.ref_name }}" | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+)(-.*)?$/\1/')
+          # Test releases have a suffix and may have any version.
+          VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/app/Cargo.toml | head -1)
+          if [[ "$TAG" != *-* && "$TAG" != "v$VERSION" ]]; then
+            echo "::error::The tag is $TAG, but the app has version $VERSION"
+            exit 1
+          fi
 
-                # Read and replace placeholders
-                CONTENT=$(cat CHANGELOG.md)
-                CONTENT=${CONTENT//<release_tag>/${{ inputs.tag_name || github.ref_name }}}
-                CONTENT=${CONTENT//<version>/$VERSION_NUM}
+      - name: 📥 Download binaries
+        run: cargo xtask download ${{ matrix.target }}
 
-                echo "content<<EOF" >> $GITHUB_OUTPUT
-                echo "$CONTENT" >> $GITHUB_OUTPUT
-                echo "EOF" >> $GITHUB_OUTPUT
-            else
-                echo "content=No changelog found" >> $GITHUB_OUTPUT
-            fi
+      - name: 📦 Build the packages
+        run: cargo xtask bundle ${{ matrix.target }}
 
-      - name: 📄 Read and Process CHANGELOG (Windows)
-        if: matrix.platform == 'windows-latest' || matrix.platform == 'windows-11-arm'
-        id: changelog_windows
-        shell: pwsh
-        run: |
-            if (Test-Path "CHANGELOG.md") {
-                # Extract version number from tag
-                $version_num = "${{ inputs.tag_name || github.ref_name }}" -replace '^v([0-9]+\.[0-9]+\.[0-9]+)(-.*)?$','$1'
+      - name: 📤 Keep the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.target }}
+          path: |
+            src-tauri/target/package/*/bundle/*/*.deb
+            src-tauri/target/package/*/bundle/*/*.rpm
+            src-tauri/target/package/*/bundle/*/*.exe
+            src-tauri/target/package/*/bundle/*/*.msi
+            src-tauri/target/package/*/bundle/*/*.dmg
+            src-tauri/target/package/*/bundle/*/*.app.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
-                # Read and replace placeholders
-                $content = Get-Content -Path CHANGELOG.md -Raw
-                $content = $content -replace '<release_tag>', "${{ inputs.tag_name || github.ref_name }}"
-                $content = $content -replace '<version>', "$version_num"
+  release:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🚚 Checkout repository
+        uses: actions/checkout@v7
 
-                "content<<EOF" >> $env:GITHUB_OUTPUT
-                $content >> $env:GITHUB_OUTPUT
-                "EOF" >> $env:GITHUB_OUTPUT
-            } else {
-                "content=No changelog found" >> $env:GITHUB_OUTPUT
-            }
+      - name: 🛠️ Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
 
-      - name: 🚀 Build and publish
-        uses: tauri-apps/tauri-action@v0
+      - name: 📥 Get the packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          path: downloaded
+
+      - name: 🔏 Sign them and write the updater's manifest
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ inputs.tag_name || github.ref_name }}
-          releaseName: ${{ github.event.repository.name }}-${{ inputs.tag_name || github.ref_name }}
-          releaseBody: ${{ (matrix.platform == 'windows-latest' || matrix.platform == 'windows-11-arm') && steps.changelog_windows.outputs.content || steps.changelog_unix.outputs.content }}
-          releaseDraft: true
-          prerelease: false
-          includeUpdaterJson: true
-          updaterJsonPreferNsis: true
-          args: ${{ matrix.args }}
+        run: |
+          mkdir packages
+          find downloaded -type f -exec mv -n -t packages {} +
+          cargo xtask release packages "$TAG"
+          COUNT=$(find packages -name '*.sig' | wc -l)
+          if [ "$COUNT" -ne 10 ]; then echo "::error::Expected 10 signed packages, found $COUNT"; exit 1; fi
+
+      - name: 🚀 Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(echo "$TAG" | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+)(-.*)?$/\1/')
+          sed -e "s|<release_tag>|$TAG|g" -e "s|<version>|$VERSION|g" CHANGELOG.md > notes.md
+          # Exists already when the job runs again.
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --draft \
+            --target "$GITHUB_SHA" --title "${{ github.event.repository.name }}-$TAG" --notes-file notes.md
+          gh release upload "$TAG" packages/* --clobber
 
   release-extension:
     needs: release

@@ -1,0 +1,258 @@
+# Tests on every system, then real packages: they are built, signed with a key made here, and
+# upgrade NeoDLP 0.4.5. It only reads the repository and publishes nothing.
+name: 🔬 Checks
+
+on:
+  push:
+    branches: [rewrite]
+    paths: &paths
+      - 'crates/**'
+      - 'xtask/**'
+      - 'packaging/**'
+      - 'flatpak/**'
+      - 'src-tauri/icons/**'
+      - 'src-tauri/installer/**'
+      - 'src-tauri/resources/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - '.github/workflows/checks.yml'
+  pull_request:
+    paths: *paths
+  # Only available once this file is on the default branch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Also in release.yml. Must match the minimum the GPUI crates need.
+  RUST_VERSION: '1.100.1'
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: 🚚 Checkout repository
+        uses: actions/checkout@v7
+
+      - name: 🛠️ Install dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev
+
+      - name: 🛠️ Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: 🛠️ Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './ -> src-tauri/target'
+
+      # The Tauri app is left out: it needs the built frontend and every bundled binary.
+      - name: 🧪 Test
+        run: cargo test --locked -p neodlp-core -p neodlp-msghost -p neodlp-app
+
+      - name: 🧪 Test xtask
+        run: cargo test --locked --manifest-path xtask/Cargo.toml
+
+      # The bundled programs are missing here, which the app has to survive.
+      - name: 🖥️ Start the app twice
+        if: runner.os != 'Linux'
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          cargo build --locked -p neodlp-app
+          APP=src-tauri/target/debug/neodlp-app
+          "$APP" > app.log 2>&1 &
+          FIRST=$!
+          sleep 10
+          kill -0 $FIRST || { echo "::error::The app ended by itself"; cat app.log; exit 1; }
+          # A second launch that keeps running would mean two apps.
+          "$APP" > second.log 2>&1 &
+          SECOND=$!
+          sleep 5
+          if kill -0 $SECOND 2>/dev/null; then echo "::error::The second launch didn't end"; CODE=1; fi
+          kill -0 $FIRST || { echo "::error::The second launch ended the first"; CODE=1; }
+          kill $FIRST $SECOND 2>/dev/null || true
+          cat app.log second.log
+          exit ${CODE:-0}
+
+  packages:
+    name: Packages (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: linux-x64 }
+          - { runner: ubuntu-22.04-arm, target: linux-arm64 }
+          - { runner: windows-latest, target: windows-x64 }
+          - { runner: windows-11-arm, target: windows-arm64 }
+          - { runner: macos-15-intel, target: macos-x64 }
+          - { runner: macos-latest, target: macos-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 🚚 Checkout repository
+        uses: actions/checkout@v7
+
+      - name: 🛠️ Install dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev
+
+      - name: 🛠️ Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: 🛠️ Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './ -> src-tauri/target'
+          key: packages
+
+      - name: 📥 Download binaries
+        run: cargo xtask download ${{ matrix.target }}
+
+      # A higher version than the one they upgrade.
+      - name: 📦 Build the packages
+        run: cargo xtask bundle ${{ matrix.target }} 1.0.0
+
+      - name: 🔏 Sign them with a key for this run
+        run: |
+          cargo xtask test-key | tr -d '\r' > key.txt
+          URL=http://127.0.0.1:8765
+          mkdir out
+          find src-tauri/target/package/*/bundle -maxdepth 2 -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.app.tar.gz' \) \
+            -exec cp {} out/ \;
+          TAURI_SIGNING_PRIVATE_KEY=$(sed -n 1p key.txt) cargo xtask release out v1.0.0 $URL
+          CHECK=$(cargo xtask package-check "$(sed -n 2p key.txt)" $URL/latest-v2.json | tail -n 1 | tr -d '\r')
+          cp "$CHECK" out/
+          ls -l out
+
+      - name: 📤 Keep the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.target }}
+          path: out
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  upgrade:
+    name: Upgrade (${{ matrix.kind }}, ${{ matrix.way }}, ${{ matrix.runner }})
+    needs: packages
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: linux-x64, kind: deb, way: hand }
+          - { runner: ubuntu-24.04, target: linux-x64, kind: deb, way: hand }
+          - { runner: ubuntu-24.04-arm, target: linux-arm64, kind: deb, way: hand }
+          - { runner: ubuntu-latest, target: linux-x64, kind: rpm, way: hand, container: 'fedora:latest' }
+          # Closest hosted match for Windows 10.
+          - { runner: windows-2022, target: windows-x64, kind: nsis, way: hand }
+          - { runner: windows-2022, target: windows-x64, kind: msi, way: hand }
+          - { runner: windows-latest, target: windows-x64, kind: nsis, way: updater }
+          - { runner: windows-latest, target: windows-x64, kind: msi, way: updater }
+          - { runner: windows-11-arm, target: windows-arm64, kind: nsis, way: updater }
+          - { runner: windows-11-arm, target: windows-arm64, kind: msi, way: updater }
+          - { runner: macos-latest, target: macos-arm64, kind: app, way: updater }
+          # The oldest macOS that GitHub hosts.
+          - { runner: macos-15, target: macos-arm64, kind: app, way: updater }
+          - { runner: macos-15-intel, target: macos-x64, kind: app, way: updater }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 🚚 Checkout repository
+        uses: actions/checkout@v7
+
+      - name: 📥 Get the packages
+        uses: actions/download-artifact@v8
+        with:
+          name: packages-${{ matrix.target }}
+          path: out
+
+      # The app needs a screen and a graphics driver.
+      - name: 🛠️ Prepare Ubuntu
+        if: matrix.kind == 'deb'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11 mesa-vulkan-drivers
+
+      - name: 🛠️ Prepare Fedora
+        if: matrix.kind == 'rpm'
+        run: |
+          dnf install -y "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+          dnf install -y python3 xorg-x11-server-Xvfb xorg-x11-xauth dbus-x11 procps-ng mesa-vulkan-drivers
+
+      - name: ⬆️ Upgrade 0.4.5
+        run: |
+          TOOL=$(find out -name 'package_check*')
+          chmod +x "$TOOL"
+          case ${{ matrix.kind }} in
+            deb) RUN="sudo env GITHUB_ACTIONS=true RUNNER_TEMP=/tmp dbus-run-session -- xvfb-run -a python3" ;;
+            rpm) RUN="env HOME=/root dbus-run-session -- xvfb-run -a python3" ;;
+            app) RUN="python3" ;;
+            *) RUN="python" ;;
+          esac
+          $RUN packaging/tests/upgrade.py ${{ matrix.kind }} ${{ matrix.way }} out "$TOOL"
+
+      - name: 🍎 Check the disk image
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/neodlp-dmg out/*.dmg
+          test -d /tmp/neodlp-dmg/NeoDLP.app
+          vtool -show-build /tmp/neodlp-dmg/NeoDLP.app/Contents/MacOS/neodlp
+          plutil -p /tmp/neodlp-dmg/NeoDLP.app/Contents/Info.plist
+          hdiutil detach /tmp/neodlp-dmg
+
+  flatpak:
+    name: Flatpak
+    needs: packages
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 🚚 Checkout repository
+        uses: actions/checkout@v7
+
+      - name: 📥 Get the check program
+        uses: actions/download-artifact@v8
+        with:
+          name: packages-linux-x64
+          path: out
+
+      - name: 🛠️ Prepare
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder xvfb dbus-x11
+
+      # Fails without a network when Cargo.lock has changed: cargo-sources.json has to follow it.
+      - name: 📦 Build and use it
+        run: dbus-run-session -- xvfb-run -a packaging/tests/flatpak.sh "$RUNNER_TEMP/flatpak" out/package_check

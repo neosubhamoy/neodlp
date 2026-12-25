@@ -11,8 +11,6 @@ jobs:
     steps:
       - name: Checkout NeoDLP
         uses: actions/checkout@v7
-        with:
-          submodules: true
 
       - name: Checkout personal Flathub fork
         uses: actions/checkout@v7
@@ -27,18 +25,7 @@ jobs:
         run: |
           rsync -av --delete \
             --exclude='/.git' \
-            --exclude='/shared-modules/' \
             flatpak/ flathub/
-
-      - name: Sync shared-modules commit
-        run: |
-          COMMIT=$(git -C flatpak/shared-modules rev-parse HEAD)
-
-          git -C flathub/shared-modules fetch origin
-
-          git -C flathub/shared-modules checkout "$COMMIT"
-
-          git -C flathub add shared-modules .gitmodules
 
       - name: Create Pull Request to dev
         uses: peter-evans/create-pull-request@v8
