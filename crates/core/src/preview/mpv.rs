@@ -23,6 +23,11 @@ const FIRST_SIZE: (u32, u32) = (854, 480);
 /// The colours while `vaapi` decodes, from -100 to 100. Everything else keeps mpv's, which are 0.
 const VAAPI_COLOURS: [(&str, &str); 2] = [("contrast", "7"), ("saturation", "45")];
 
+/// Keeps loud videos below what a sound card can play, or they are distorted: 3 dB quieter, as sites
+/// do with loud videos themselves, and never above -1 dB. After making it stereo, as that adds up
+/// all channels.
+const LIMITER: &str = "format=channels=stereo,alimiter=level_in=0.708:limit=0.891:level=disabled";
+
 type Handle = *mut c_void;
 type Callback = unsafe extern "C" fn(*mut c_void);
 
@@ -486,6 +491,10 @@ impl Session {
         for (name, value) in fixed {
             self.set(name, value)?;
         }
+        // Not every build of mpv has it.
+        if let Err(e) = self.set("af", LIMITER) {
+            log::warn!("Loud previews may be distorted: {e}");
+        }
         // Older versions can't read a cookie file from memory, and would then ignore the list.
         if self.set("curl-enabled", "yes").is_ok() {
             self.set("cookies", "yes")?;
@@ -874,6 +883,36 @@ mod tests {
             status.time > 0.3 && !status.loading
         })
         .await;
+    }
+
+    /// Many videos are louder than what a sound card can play, and so is 5.1 sound made stereo.
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_loud_sound_is_not_distorted() {
+        let folder = tempfile::tempdir().unwrap();
+        let tone = "1.4*sin(440*2*PI*t)";
+        for (name, channels, layout) in [("stereo", 2, "stereo"), ("surround", 6, "5.1")] {
+            let file = folder.path().join(name);
+            let options = vec![
+                ("ao", "pcm".into()),
+                ("ao-pcm-file", file.to_string_lossy().into_owned()),
+                ("audio-format", "float".into()),
+                ("audio-channels", "stereo".into()),
+            ];
+            let tones = vec![tone; channels].join("|");
+            let url = format!("av://lavfi:aevalsrc='{tones}':channel_layout={layout}:duration=2");
+            let previews = previews();
+            let player = previews.start(url, options, vec![]).unwrap();
+            player.set_volume(1.);
+            wait(&*player, "it plays", |_, status| status.time > 1.).await;
+            previews.close();
+            let wave = std::fs::read(file).unwrap();
+            let start = wave.windows(4).position(|name| name == b"data").unwrap() + 8;
+            let samples = wave[start..].chunks_exact(4).map(|s| f32::from_le_bytes(s.try_into().unwrap()));
+            let peak = samples.fold(0f32, |peak, sample| peak.max(sample.abs()));
+            println!("{name}: {peak}");
+            assert!((0.5..0.95).contains(&peak), "{name}: {peak}");
+        }
     }
 
     #[tokio::test]
