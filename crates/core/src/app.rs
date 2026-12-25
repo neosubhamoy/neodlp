@@ -197,11 +197,13 @@ impl Core {
 fn preview_proxy(settings: &DownloadSettings) -> Result<Option<String>, String> {
     let proxy = &settings.proxy_url;
     if !settings.use_proxy || proxy.is_empty() {
-        Ok(None)
-    } else if proxy.starts_with("http://") {
-        Ok(Some(proxy.clone()))
-    } else {
-        Err("Previews only work with HTTP proxies".into())
+        return Ok(None);
+    }
+    let scheme = proxy.split_once("://").map(|(scheme, _)| scheme.to_lowercase()).unwrap_or_default();
+    // The player refuses those that its version of mpv doesn't know.
+    match scheme.as_str() {
+        "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h" => Ok(Some(proxy.clone())),
+        _ => Err("Previews don't work with this kind of proxy".into()),
     }
 }
 
@@ -294,8 +296,11 @@ mod tests {
         assert_eq!(proxy(false, "http://p:1"), Ok(None));
         assert_eq!(proxy(true, ""), Ok(None), "yt-dlp doesn't use one either");
         assert_eq!(proxy(true, "http://p:1"), Ok(Some("http://p:1".into())));
-        assert!(proxy(true, "socks5://p:1").is_err(), "mpv doesn't know these");
-        assert!(proxy(true, "https://p:1").is_err());
+        for known in ["https://p:1", "socks4://p:1", "socks4a://p:1", "socks5://u:p@p:1", "socks5h://p:1", "SOCKS5://p:1"] {
+            assert_eq!(proxy(true, known), Ok(Some(known.into())));
+        }
+        assert!(proxy(true, "ftp://p:1").is_err(), "mpv would ignore it");
+        assert!(proxy(true, "p:1").is_err());
     }
 
     #[tokio::test]

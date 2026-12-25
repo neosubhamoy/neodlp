@@ -496,11 +496,20 @@ impl Session {
             log::warn!("Loud previews may be distorted: {e}");
         }
         // Older versions can't read a cookie file from memory, and would then ignore the list.
-        if self.set("curl-enabled", "yes").is_ok() {
+        let mut curl = self.set("curl-enabled", "yes").is_ok();
+        if curl {
             self.set("cookies", "yes")?;
+            // Instead of half a minute. Someone is waiting, and there is a second attempt.
+            self.set("curl-connect-timeout", "10")?;
         }
         for (name, value) in options {
             self.set(name, value)?;
+            curl &= (*name, value.as_str()) != ("curl-enabled", "no");
+        }
+        // FFmpeg only knows HTTP proxies, and goes around all others without a word.
+        let proxy = options.iter().find(|(name, _)| *name == "http-proxy").map(|(_, value)| value.to_lowercase());
+        if !curl && proxy.is_some_and(|proxy| !proxy.starts_with("http://")) {
+            return Err("With this version of mpv, previews only work with HTTP proxies".into());
         }
         if card.is_some() {
             // Otherwise it also prepares other cards, which wakes them.
@@ -652,12 +661,21 @@ impl Session {
                     EVENT_SHUTDOWN => return Ok(false),
                     EVENT_LOG => {
                         let line = &*event.data.cast::<EventLog>();
-                        log::info!("mpv {}: {}", string(line.prefix), string(line.text).trim_end());
+                        let text = string(line.text);
+                        log::info!("mpv {}: {}", string(line.prefix), text.trim_end());
+                        // The first is the cause of the others. Addresses are long and can be private.
+                        if waiting.problem.is_none() && string(line.level) == "error" && !text.contains("://") {
+                            waiting.problem = Some(text.trim().trim_start_matches("error: ").to_owned());
+                        }
                     }
                     EVENT_END_FILE => {
                         let end = &*event.data.cast::<EventEndFile>();
                         if end.reason == END_FILE_ERROR {
-                            return Err(self.mpv.describe(end.error));
+                            let what = self.mpv.describe(end.error);
+                            return Err(match waiting.problem.take() {
+                                Some(problem) => format!("{what}: {problem}"),
+                                None => what,
+                            });
                         }
                     }
                     // Without pictures, this is when it can be heard.
@@ -748,6 +766,8 @@ struct Waiting {
     pictures: bool,
     for_data: bool,
     seeking: bool,
+    /// The first error mpv has reported.
+    problem: Option<String>,
 }
 
 impl Waiting {
@@ -975,6 +995,117 @@ mod tests {
                 assert!(request.starts_with(expected), "curl={curl}: {request}");
             }
         }
+    }
+
+    /// Answers every request with the file of that name in `folder`.
+    async fn serve(mut socket: tokio::net::TcpStream, folder: std::path::PathBuf) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let Ok(byte) = socket.read_u8().await else { return };
+            request.push(byte);
+        }
+        let request = String::from_utf8_lossy(&request).into_owned();
+        let path = request.split(' ').nth(1).unwrap().trim_start_matches('/').to_owned();
+        let file = std::fs::read(folder.join(path)).unwrap();
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", file.len());
+        let _ = socket.write_all(head.as_bytes()).await;
+        let _ = socket.write_all(&file).await;
+    }
+
+    /// Takes the request to a SOCKS proxy off the connection, and returns the name of the site.
+    async fn socks(socket: &mut tokio::net::TcpStream) -> std::io::Result<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut start = [0; 2];
+        socket.read_exact(&mut start).await?;
+        socket.read_exact(&mut vec![0; start[1] as usize]).await?;
+        socket.write_all(&[5, 0]).await?;
+        let mut request = [0; 5];
+        socket.read_exact(&mut request).await?;
+        assert_eq!(request[3], 3, "the proxy has to look up the name");
+        let mut name = vec![0; request[4] as usize];
+        socket.read_exact(&mut name).await?;
+        socket.read_exact(&mut [0; 2]).await?;
+        socket.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+        Ok(String::from_utf8(name).unwrap())
+    }
+
+    /// The site can only be reached through the proxy. A playlist, as its parts are loaded separately.
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_a_playlist_plays_through_a_socks_proxy() {
+        let (folder, video) = video_file("testsrc=size=320x240:rate=30:duration=6");
+        let binaries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/binaries");
+        let mut programs = std::fs::read_dir(binaries).unwrap().flatten().map(|entry| entry.path());
+        let ffmpeg = programs.find(|path| path.file_name().unwrap().to_string_lossy().starts_with("ffmpeg-")).unwrap();
+        let split = ["-c", "copy", "-hls_time", "2", "-hls_list_size", "0", "list.m3u8"];
+        let made = std::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-i", &video])
+            .args(split)
+            .current_dir(folder.path())
+            .status();
+        assert!(made.unwrap().success());
+
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("socks5h://{}", proxy.local_addr().unwrap());
+        let files = folder.path().to_owned();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = proxy.accept().await {
+                let files = files.clone();
+                tokio::spawn(async move {
+                    if socks(&mut socket).await.is_ok_and(|name| name == "x.invalid") {
+                        serve(socket, files).await;
+                    }
+                });
+            }
+        });
+        let source = Source { url: "http://x.invalid/list.m3u8".into(), audio: None, headers: vec![], cookies: vec![] };
+        let previews = previews();
+        let player = previews.open(&source, Some(&address)).unwrap();
+        wait(&*player, "it plays", |_, status| {
+            assert_eq!(status.error, None);
+            status.time > 0.5
+        })
+        .await;
+        previews.close();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_a_proxy_that_does_not_work_is_not_left_out() {
+        for scheme in ["http", "https", "socks4", "socks5", "socks5h"] {
+            for (curl, file) in [("yes", "v.mp4"), ("yes", "v.m3u8"), ("no", "v.mp4"), ("no", "v.m3u8")] {
+                let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let url = format!("http://{}/{file}", site.local_addr().unwrap());
+                let source = Source { url, audio: None, headers: vec![], cookies: vec![] };
+                // Nothing listens there.
+                let (url, mut options, lists) = arguments(&source, Some(&format!("{scheme}://127.0.0.1:9")));
+                options.push(("curl-enabled", curl.into()));
+                let previews = previews();
+                let player = previews.start(url, options, lists).unwrap();
+                tokio::select! {
+                    _ = site.accept() => panic!("{scheme} {curl} {file}: it went around the proxy"),
+                    _ = wait(&*player, "an error", |_, status| status.error.is_some()) => {}
+                }
+                previews.close();
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_the_reason_of_a_failure_is_told() {
+        let source = Source { url: "http://127.0.0.1:9/v.mp4".into(), audio: None, headers: vec![], cookies: vec![] };
+        let player = previews().open(&source, None).unwrap();
+        let reason = Mutex::new(String::new());
+        wait(&*player, "an error", |_, status| {
+            *reason.lock().unwrap() = status.error.clone().unwrap_or_default();
+            status.error.is_some()
+        })
+        .await;
+        let reason = reason.into_inner().unwrap();
+        println!("{reason}");
+        assert!(reason.to_lowercase().contains("connect"), "{reason}");
     }
 
     #[tokio::test]
