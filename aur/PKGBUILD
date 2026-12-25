@@ -6,12 +6,13 @@ pkgdesc="Modern video/audio downloader based on yt-dlp with browser integration"
 arch=('x86_64' 'aarch64')
 url="https://github.com/neosubhamoy/neodlp"
 license=('MIT')
-depends=('cairo' 'desktop-file-utils' 'gdk-pixbuf2' 'glib2' 'gtk3' 'hicolor-icon-theme' 'libsoup' 'pango' 'webkit2gtk-4.1' 'libappindicator-gtk3' 'ffmpeg' 'deno' 'aria2')
+depends=('desktop-file-utils' 'hicolor-icon-theme' 'libglvnd' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'ffmpeg' 'deno' 'aria2')
+optdepends=('mpv: play videos before downloading them'
+            'vulkan-driver: draw with the graphics card')
 makedepends=('curl' 'jq')
 provides=('yt-dlp')
 conflicts=('yt-dlp')
 options=('!strip' '!emptydirs')
-install=${pkgname}.install
 
 pkgver() {
   # Get the latest release info using GitHub API
