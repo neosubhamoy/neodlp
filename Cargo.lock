@@ -5705,6 +5705,7 @@ dependencies = [
  "neodlp-core",
  "png",
  "serde_json",
+ "tauri-winres",
  "tokio",
  "tray-icon 0.29.0",
  "windows-sys 0.61.2",

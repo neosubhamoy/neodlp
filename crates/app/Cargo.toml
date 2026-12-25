@@ -43,6 +43,9 @@ tray-icon = "=0.29.0"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
+[build-dependencies]
+tauri-winres = "0.3"
+
 [dev-dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["test-support"] }
 gpuicn = { version = "=0.16.3", features = ["test-support"] }

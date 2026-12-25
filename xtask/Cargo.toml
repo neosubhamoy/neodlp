@@ -1,0 +1,35 @@
+# Builds, packages and publishes the app: `cargo xtask`. A workspace of its own, so that the
+# packager's dependencies stay out of the app's lock file.
+[workspace]
+
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+bzip2 = "0.6"
+env_logger = "0.11"
+flate2 = "1"
+lzma-rust2 = "0.27"
+minisign = "0.11"
+serde_json = { version = "1", features = ["preserve_order"] }
+sevenz-rust2 = "0.30"
+sha2 = "0.11"
+tar = "0.4"
+# Newer versions add a GStreamer plugin for WebKit to every package.
+tauri-bundler = "=2.10.6"
+tauri-utils = "2"
+time = { version = "0.3", features = ["formatting"] }
+ureq = "3"
+zip = "9"
+
+[dev-dependencies]
+minisign-verify = "0.3"
+tempfile = "3"
+
+# Compressing and signing are far too slow without.
+[profile.dev.package."*"]
+opt-level = 2

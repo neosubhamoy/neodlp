@@ -73,6 +73,13 @@ npm run tauri:build:macos-x64       # for intel x86 macs
 npm run tauri:dev:macos-arm64       # for apple silicon macs
 npm run tauri:dev:macos-x64         # for intel x86 macs
 ```
+
+   The new app in `crates/app`, which will replace the Tauri one, only needs Rust (and on Linux the development files of `libxcb`, `libxkbcommon`, `libxkbcommon-x11` and `fontconfig`):
+```shell
+cargo xtask download                # download the programs shipped with the app
+cargo xtask dev                     # run the app
+cargo xtask bundle                  # build the packages for your system
+```
 10. Do the required code changes (following the style guidelines). Add or update tests for what you change (see [Running Tests](#running-tests))
 11. Make sure everything passes before committing:
 ```shell

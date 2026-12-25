@@ -1,3 +1,6 @@
+[alias]
+xtask = "run --quiet --manifest-path xtask/Cargo.toml --"
+
 # The Tauri configs, Flatpak manifest and release workflow expect build output here. Remove this
 # together with src-tauri.
 [build]

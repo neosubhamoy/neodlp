@@ -10,7 +10,6 @@
 			"src/**",
 			"src-tauri/**/*.json",
 			"!!src/routeTree.gen.ts",
-			"scripts/**",
 			"vite.config.ts",
 			"vitest.config.ts",
 			"*.json",
