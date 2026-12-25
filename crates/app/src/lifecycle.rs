@@ -50,9 +50,16 @@ struct Lifecycle {
     /// Where the window was when it was last closed.
     bounds: Option<WindowBounds>,
     quit: Quit,
+    /// Brings the open window to the front where [`Window::activate_window`] isn't enough.
+    raise: Option<Box<dyn Fn()>>,
 }
 
 impl Global for Lifecycle {}
+
+/// To be called after [`start`]. Without it, tests don't touch the desktop.
+pub fn set_raise(raise: impl Fn() + 'static, cx: &mut App) {
+    cx.global_mut::<Lifecycle>().raise = Some(Box::new(raise));
+}
 
 fn quit_stage(cx: &App) -> Quit {
     cx.global::<Lifecycle>().quit
@@ -99,6 +106,9 @@ pub fn show_window(cx: &mut App) {
             let window = *window;
             cx.activate(true);
             let _ = window.update(cx, |_, window, _| window.activate_window());
+            if let Some(raise) = &cx.global::<Lifecycle>().raise {
+                raise();
+            }
             return;
         }
         MainWindowState::Closed => {}
@@ -532,6 +542,21 @@ mod tests {
         cx.update(show_window);
         cx.run_until_parked();
         assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn an_open_window_is_brought_to_the_front(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        start_with(&backend, Environment::test(), true, cx);
+        let raised = Rc::new(std::cell::Cell::new(0));
+        let count = raised.clone();
+        cx.update(|cx| set_raise(move || count.set(count.get() + 1), cx));
+        cx.update(show_window);
+        cx.run_until_parked();
+        assert_eq!(raised.get(), 0, "a new window is in front already");
+        let request = json!({ "command": "download", "url": "" });
+        cx.update(|cx| extension_request(&request, cx));
+        assert_eq!(raised.get(), 1);
     }
 
     #[gpui_kit::test]

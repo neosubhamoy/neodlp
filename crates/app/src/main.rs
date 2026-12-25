@@ -6,6 +6,7 @@ use gpui_kit::QuitMode;
 use neodlp_app::assets::Assets;
 use neodlp_app::backend::CoreBackend;
 use neodlp_app::lifecycle::{self, DesktopRequest};
+use neodlp_app::services::raise;
 use neodlp_app::services::single_instance::{self, Launch};
 use neodlp_app::services::tray::Tray;
 use neodlp_app::state::{AppState, Environment};
@@ -76,6 +77,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         lifecycle::set_app_menu(cx);
         lifecycle::start(hidden, cx);
+        lifecycle::set_raise(raise::raise, cx);
     });
     // Windows keeps showing the icon of a program that ends without removing it.
     drop(tray);
