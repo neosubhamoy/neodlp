@@ -1,15 +1,17 @@
-//! The player: mpv's library, loaded when it is first needed. Its software renderer draws into
-//! memory, on a thread of its own.
+//! The player: mpv's library, loaded when it is first needed. It draws on a thread of its own: on an
+//! Intel or AMD graphics card on Linux, and otherwise, or if that fails, into memory.
 //!
 //! Rules learned the hard way:
 //! - The library is never unloaded.
 //! - Before the app ends, every player's thread must have ended ([`Previews::close`]), or it crashes.
 
+#[cfg(target_os = "linux")]
+use super::gpu::Gpu;
 use super::player::{Feed, Picture, Player, PreviewError};
 use super::source::{Cookie, Source};
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -55,7 +57,33 @@ struct EventLog {
     text: *const c_char,
 }
 
-// From mpv/client.h and mpv/render.h.
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct OpenGl {
+    get_address: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+    context: *mut c_void,
+}
+
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct Framebuffer {
+    id: c_int,
+    width: c_int,
+    height: c_int,
+    format: c_int,
+}
+
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct Drm {
+    screen: c_int,
+    crtc: c_int,
+    connector: c_int,
+    request: *mut c_void,
+    render: c_int,
+}
+
+// From mpv/client.h, mpv/render.h and mpv/render_gl.h.
 const EVENT_NONE: c_int = 0;
 const EVENT_SHUTDOWN: c_int = 1;
 const EVENT_LOG: c_int = 2;
@@ -63,10 +91,17 @@ const EVENT_END_FILE: c_int = 7;
 const EVENT_PLAYBACK_RESTART: c_int = 21;
 const EVENT_PROPERTY: c_int = 22;
 const END_FILE_ERROR: c_int = 4;
+const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_DOUBLE: c_int = 5;
 const PARAM_END: c_int = 0;
 const PARAM_API: c_int = 1;
+#[cfg(target_os = "linux")]
+const PARAM_OPENGL: c_int = 2;
+#[cfg(target_os = "linux")]
+const PARAM_FRAMEBUFFER: c_int = 3;
+#[cfg(target_os = "linux")]
+const PARAM_DRM: c_int = 16;
 const PARAM_SIZE: c_int = 17;
 const PARAM_FORMAT: c_int = 18;
 const PARAM_STRIDE: c_int = 19;
@@ -216,6 +251,8 @@ type Running = Vec<(Sender<Message>, JoinHandle<()>)>;
 #[derive(Clone)]
 pub struct Previews {
     libraries: Arc<[PathBuf]>,
+    /// The graphics card to draw on. Without one, mpv draws into memory.
+    card: Option<PathBuf>,
     /// `None` once the app is closing.
     running: Arc<Mutex<Option<Running>>>,
 }
@@ -223,7 +260,11 @@ pub struct Previews {
 impl Previews {
     /// `libraries` is where mpv's may be, best first.
     pub fn new(libraries: Vec<PathBuf>) -> Self {
-        Self { libraries: libraries.into(), running: Arc::new(Mutex::new(Some(Vec::new()))) }
+        #[cfg(target_os = "linux")]
+        let card = super::gpu::render_node(Path::new("/sys/class/drm"));
+        #[cfg(not(target_os = "linux"))]
+        let card = None;
+        Self { libraries: libraries.into(), card, running: Arc::new(Mutex::new(Some(Vec::new()))) }
     }
 
     /// Starts playing. Problems with the stream itself are reported through the feed.
@@ -247,9 +288,10 @@ impl Previews {
         let (messages, inbox) = channel();
         let player = MpvPlayer { feed: feed.clone(), messages: messages.clone() };
         let waker = messages.clone();
+        let card = self.card.clone();
         let play = move || {
             let result = Session::new(mpv, waker).and_then(|mut session| {
-                session.open(&url, &options, &lists)?;
+                session.open(&url, &options, &lists, card.as_deref())?;
                 session.play(&inbox, &feed)
             });
             if let Err(e) = result {
@@ -281,7 +323,7 @@ impl Previews {
     }
 }
 
-/// mpv leaves the fourth byte of every pixel undefined. Four pixels at a time, as this would slow
+/// mpv leaves the fourth byte of every pixel undefined in memory. Four pixels at a time, as this would slow
 /// down large videos in builds without optimization.
 fn make_opaque(pixels: &mut [u8]) {
     const OPAQUE: u128 = u128::from_ne_bytes([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
@@ -355,6 +397,9 @@ struct Session {
     handle: Handle,
     renderer: Handle,
     waker: *mut Sender<Message>,
+    /// Boxed, as mpv keeps their addresses. Freed last.
+    #[cfg(target_os = "linux")]
+    gpu: Option<(Box<Gpu>, Box<Drm>)>,
 }
 
 impl Drop for Session {
@@ -384,7 +429,14 @@ impl Session {
             return Err("mpv could not be started".into());
         }
         let waker = Box::into_raw(Box::new(waker));
-        Ok(Self { mpv, handle, renderer: ptr::null_mut(), waker })
+        Ok(Self {
+            mpv,
+            handle,
+            renderer: ptr::null_mut(),
+            waker,
+            #[cfg(target_os = "linux")]
+            gpu: None,
+        })
     }
 
     fn set(&self, name: &str, value: &str) -> Result<(), String> {
@@ -409,13 +461,17 @@ impl Session {
         self.mpv.check(code, parts[0])
     }
 
-    fn open(&mut self, url: &str, options: &[(&str, String)], lists: &[(&str, String)]) -> Result<(), String> {
+    fn open(
+        &mut self,
+        url: &str,
+        options: &[(&str, String)],
+        lists: &[(&str, String)],
+        card: Option<&Path>,
+    ) -> Result<(), String> {
         let fixed = [
             ("vo", "libmpv"),
             // The address comes from yt-dlp already.
             ("ytdl", "no"),
-            // For large videos. Only what is known to work, and software for the rest.
-            ("hwdec", "auto-copy-safe"),
             ("keep-open", "yes"),
             ("audio-client-name", "NeoDLP"),
             ("audio-fallback-to-null", "yes"),
@@ -434,6 +490,22 @@ impl Session {
         for (name, value) in options {
             self.set(name, value)?;
         }
+        if card.is_some() {
+            // Otherwise it also prepares other cards, which wakes them.
+            let _ = self.set("gpu-hwdec-interop", "vaapi");
+            // Built-in cards are too slow for the better ways of resizing: 20 pictures/s in 4K.
+            for (name, value) in [
+                ("scale", "bilinear"),
+                ("cscale", "bilinear"),
+                ("dscale", "bilinear"),
+                ("dither-depth", "no"),
+                ("correct-downscaling", "no"),
+                ("linear-downscaling", "no"),
+                ("sigmoid-upscaling", "no"),
+            ] {
+                self.set(name, value)?;
+            }
+        }
         // Safety: the handle is valid and strings are constant. The callback's context lives as
         // long as the handle.
         unsafe {
@@ -446,17 +518,15 @@ impl Session {
                 (c"paused-for-cache", FORMAT_FLAG),
                 (c"seeking", FORMAT_FLAG),
                 (c"eof-reached", FORMAT_FLAG),
+                (c"hwdec-current", FORMAT_STRING),
             ] {
                 (self.mpv.observe_property)(self.handle, 0, name.as_ptr(), format);
             }
             (self.mpv.set_wakeup_callback)(self.handle, Some(wake), self.waker.cast());
-
-            let mut params = [
-                RenderParam { kind: PARAM_API, data: c"sw".as_ptr() as *mut c_void },
-                RenderParam { kind: PARAM_END, data: ptr::null_mut() },
-            ];
-            let code = (self.mpv.render_context_create)(&mut self.renderer, self.handle, params.as_mut_ptr());
-            self.mpv.check(code, "mpv can't draw")?;
+        }
+        self.prepare_drawing(card)?;
+        // Safety: as above.
+        unsafe {
             (self.mpv.render_context_set_update_callback)(self.renderer, Some(wake), self.waker.cast());
         }
         for (name, value) in lists {
@@ -464,6 +534,59 @@ impl Session {
             self.command(&["change-list", name, "append", value], true)?;
         }
         self.command(&["loadfile", url], true)
+    }
+
+    fn prepare_drawing(&mut self, card: Option<&Path>) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if let Some(card) = card {
+            match self.draw_on(card) {
+                Ok(()) => {
+                    log::info!("The preview is drawn on {}", card.display());
+                    // What the card can't decode is decoded elsewhere, and still drawn there.
+                    return self.set("hwdec", "vaapi,auto-copy-safe").or_else(|_| self.set("hwdec", "vaapi"));
+                }
+                Err(e) => log::warn!("The preview can't be drawn on {}: {e}", card.display()),
+            }
+        }
+        let _ = card;
+        // For large videos. Only what is known to work, and software for the rest.
+        self.set("hwdec", "auto-copy-safe")?;
+        self.create_renderer(&mut [
+            RenderParam { kind: PARAM_API, data: c"sw".as_ptr() as *mut c_void },
+            RenderParam { kind: PARAM_END, data: ptr::null_mut() },
+        ])
+    }
+
+    fn create_renderer(&mut self, params: &mut [RenderParam]) -> Result<(), String> {
+        // Safety: the handle is valid, and the list ends with `PARAM_END`.
+        let code =
+            unsafe { (self.mpv.render_context_create)(&mut self.renderer, self.handle, params.as_mut_ptr()) };
+        self.mpv.check(code, "mpv can't draw")
+    }
+
+    #[cfg(target_os = "linux")]
+    fn draw_on(&mut self, card: &Path) -> Result<(), String> {
+        use std::os::fd::AsRawFd;
+        use std::sync::atomic::AtomicPtr;
+        let mut gpu = Box::new(Gpu::new(card)?);
+        let mut opengl = OpenGl { get_address: Gpu::function, context: ptr::from_mut(&mut *gpu).cast() };
+        // Only for drawing straight to a screen.
+        static NO_REQUEST: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+        let mut drm = Box::new(Drm {
+            screen: -1,
+            crtc: -1,
+            connector: -1,
+            request: NO_REQUEST.as_ptr().cast(),
+            render: gpu.card.as_raw_fd(),
+        });
+        self.create_renderer(&mut [
+            RenderParam { kind: PARAM_API, data: c"opengl".as_ptr() as *mut c_void },
+            RenderParam { kind: PARAM_OPENGL, data: ptr::from_mut(&mut opengl).cast() },
+            RenderParam { kind: PARAM_DRM, data: ptr::from_mut(&mut *drm).cast() },
+            RenderParam { kind: PARAM_END, data: ptr::null_mut() },
+        ])?;
+        self.gpu = Some((gpu, drm));
+        Ok(())
     }
 
     fn play(&mut self, inbox: &Receiver<Message>, feed: &Feed) -> Result<(), String> {
@@ -546,6 +669,13 @@ impl Session {
                                     _ => {}
                                 }
                             }
+                            FORMAT_STRING => {
+                                let value = string(*property.data.cast::<*const c_char>());
+                                if !value.is_empty() {
+                                    log::info!("The preview is decoded with: {value}");
+                                }
+                                feed.update(|status| status.decoder = value);
+                            }
                             // It has no value at the moment.
                             _ => {}
                         }
@@ -556,8 +686,23 @@ impl Session {
         }
     }
 
-    fn draw(&self, (width, height): (u32, u32)) -> Result<Picture, String> {
+    fn draw(&mut self, (width, height): (u32, u32)) -> Result<Picture, String> {
         let mut pixels = vec![0; width as usize * height as usize * 4];
+        #[cfg(target_os = "linux")]
+        if let Some((gpu, _)) = &mut self.gpu {
+            let id = gpu.framebuffer((width, height))?;
+            let mut target = Framebuffer { id, width: width as c_int, height: height as c_int, format: 0 };
+            let mut params = [
+                RenderParam { kind: PARAM_FRAMEBUFFER, data: ptr::from_mut(&mut target).cast() },
+                RenderParam { kind: PARAM_END, data: ptr::null_mut() },
+            ];
+            // Safety: the framebuffer has that size, and its context is current on this thread.
+            let code = unsafe { (self.mpv.render_context_render)(self.renderer, params.as_mut_ptr()) };
+            self.mpv.check(code, "mpv can't draw")?;
+            gpu.read(&mut pixels);
+            make_opaque(&mut pixels);
+            return Ok(Picture { width, height, pixels });
+        }
         let mut size = [width as c_int, height as c_int];
         let mut stride = width as usize * 4;
         let mut params = [
@@ -767,5 +912,64 @@ mod tests {
             drop(test_video(&previews, 5));
         }
         previews.close();
+    }
+
+    /// Needs an Intel or AMD card, and `npm run download` for FFmpeg.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_the_graphics_card_decodes_and_draws_the_same_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let video = folder.path().join("video.mp4");
+        let binaries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/binaries");
+        let ffmpeg = binaries.join(format!("ffmpeg-{}-unknown-linux-gnu", std::env::consts::ARCH));
+        let made = std::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=20"])
+            .args(["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-colorspace", "bt709"])
+            .arg(&video)
+            .status();
+        assert!(made.expect("FFmpeg is missing: npm run download").success());
+
+        let on_card = previews();
+        assert!(on_card.card.is_some(), "there is no Intel or AMD card");
+        let in_memory = Previews { card: None, ..previews() };
+        let mut pictures = Vec::new();
+        for (previews, on_card) in [(&on_card, true), (&in_memory, false)] {
+            let options = vec![("ao", "null".into()), ("pause", "yes".into())];
+            let player = previews.start(video.to_string_lossy().into_owned(), options, vec![]).unwrap();
+            // Not the shape of the video, so there are bars.
+            player.set_size(640, 480);
+            let decoder = Mutex::new(String::new());
+            let shown = Mutex::new(None);
+            wait(&*player, "a picture", |picture, status| {
+                *decoder.lock().unwrap() = status.decoder.clone();
+                let mut shown = shown.lock().unwrap();
+                if let Some(picture) = picture.as_ref().filter(|picture| picture.width == 640) {
+                    *shown = Some(picture.clone());
+                }
+                shown.is_some() && !status.decoder.is_empty()
+            })
+            .await;
+            pictures.push(shown.into_inner().unwrap().unwrap());
+            assert_eq!(*decoder.lock().unwrap() == "vaapi", on_card, "{decoder:?}");
+            player.set_paused(false);
+            wait(&*player, "it plays", |_, status| status.time > 0.5).await;
+        }
+        assert!(on_card.close() | in_memory.close());
+        let [card, memory] = pictures.try_into().unwrap();
+        assert!(card.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert_eq!(card.pixels[..3], [0, 0, 0], "the bar at the top");
+        // Not exactly, as they don't resize in the same way.
+        let apart = card.pixels.iter().zip(&memory.pixels).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>();
+        let apart = apart as f64 / card.pixels.len() as f64;
+        assert!(apart < 4., "{apart}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_a_card_that_cannot_be_used_is_no_problem() {
+        let previews = Previews { card: Some("/dev/dri/nothing".into()), ..previews() };
+        let player = test_video(&previews, 20);
+        wait(&*player, "a picture", |picture, _| picture.is_some()).await;
     }
 }

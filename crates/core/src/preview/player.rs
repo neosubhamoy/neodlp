@@ -22,6 +22,9 @@ pub struct Status {
     pub loading: bool,
     /// At the end, where the last picture stays.
     pub ended: bool,
+    /// What decodes the video, in mpv's words: `vaapi`, `nvdec-copy`… or `no` for the processor.
+    /// Empty until it is known.
+    pub decoder: String,
     /// Nothing more will play.
     pub error: Option<String>,
 }
