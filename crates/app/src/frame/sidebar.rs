@@ -1,13 +1,11 @@
 //! The navigation on the left, which collapses to a strip of icons.
 
-use super::REPOSITORY;
+use super::update::{update_card, update_hint};
 use crate::state::{AppState, Page};
-use crate::ui::button::{Button, ButtonSize, ButtonVariant};
-use crate::ui::card::{card, card_description, card_title};
 use crate::ui::theme::{UiTheme, primitives::focus, primitives::text, transition_value};
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 use crate::widgets::logo::logo;
-use gpui_icons::{LucideIcon, lucide};
+use gpui_icons::lucide;
 use gpui_kit::base::{Button as BaseButton, Placement};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -217,72 +215,6 @@ impl RenderOnce for NavItem {
                 })
             })
     }
-}
-
-fn update_hint(cx: &App) -> impl IntoElement {
-    let theme = UiTheme::read(cx);
-    div()
-        .id("update-hint")
-        .test_support()
-        .relative()
-        .size(theme.space(8.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            lucide(LucideIcon::CircleArrowUp)
-                .size(theme.space(4.))
-                .text_color(theme.colors.primary),
-        )
-        .anchored_tooltip_at(Placement::Right, |_, cx| {
-            let text = "Update Available\n(Expand sidebar to view update)";
-            text_tooltip(text.into(), cx)
-        })
-}
-
-/// Installing from inside the app comes with the updater; until then the download page has to do.
-fn update_card(version: &str, cx: &App) -> Div {
-    let theme = UiTheme::read(cx);
-    let release = format!("{REPOSITORY}/releases/tag/v{version}");
-    let changelog = release.clone();
-    card(cx)
-        .gap(theme.space(4.))
-        .p(theme.space(4.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme.space(1.))
-                .child(
-                    card_title(cx)
-                        .text_size(theme.text(14.))
-                        .line_height(theme.text(20.))
-                        .child(format!("Update Available (v{version})")),
-                )
-                .child(card_description(cx).child(
-                    "A newer version of NeoDLP is available. Please update to the latest \
-                     version for the best experience.",
-                ))
-                .child(
-                    div()
-                        .id("read-changelog")
-                        .test_support()
-                        .mt(theme.space(1.))
-                        .text_size(theme.text(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| cx.open_url(&changelog))
-                        .child("✨ Read Changelog"),
-                ),
-        )
-        .child(
-            Button::new("download-update")
-                .variant(ButtonVariant::Default)
-                .size(ButtonSize::Sm)
-                .w_full()
-                .label("Download Now")
-                .on_click(move |_, _, cx| cx.open_url(&release)),
-        )
 }
 
 #[cfg(test)]

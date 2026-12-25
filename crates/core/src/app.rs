@@ -16,6 +16,7 @@ use crate::stored::Store;
 use crate::tools::pot::PotServer;
 use crate::tools::register::{copy_files, linux_files, linux_resource_dir, macos_files};
 use crate::tools::ytdlp::{Platform, UpdaterConfig, YtDlp};
+use crate::updater::{install::Next, Updater};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -158,6 +159,20 @@ impl Core {
             .map_err(|e| e.to_string())?
     }
 
+    /// Downloads and installs the update that `updater` has found. The app must quit afterwards.
+    pub async fn install_update(&self, updater: &Updater, progress: impl Fn(f64)) -> Result<Next, String> {
+        let update = updater.download(progress).await?;
+        // Its files can't be replaced on Windows while it is running.
+        self.pot.shutdown();
+        let result = update.install().await;
+        if result.is_err() {
+            if let Err(e) = self.sync_pot().await {
+                log::warn!("Could not start the POT server again: {e}");
+            }
+        }
+        result
+    }
+
     /// Pauses every download and ends the helper processes, which would outlive the app.
     pub async fn shutdown(&self) {
         // The app crashes on its way out if mpv is still running, or was a moment ago.
@@ -228,6 +243,42 @@ mod tests {
         };
         let pool = open_database(&paths.config_dir).await.unwrap();
         Core::new(paths, Launcher::new(dir.join("bin"), dir.join("data"), flatpak), pool)
+    }
+
+    /// Stands in for the PO-token server: it only has to keep running.
+    #[cfg(unix)]
+    async fn run_pot_server(core: &Core, dir: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let server = dir.join("bin/neodlp-pot");
+        std::fs::create_dir(server.parent().unwrap()).unwrap();
+        std::fs::write(&server, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+        core.settings.update(|s| s.downloads.use_potoken = true).await.unwrap();
+        core.sync_pot().await.unwrap();
+        assert!(core.pot.status().pid.is_some());
+    }
+
+    /// Installing always fails on Linux.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_pot_server_comes_back_when_an_update_fails() {
+        use crate::updater::{manifest::Package, testing};
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _events) = core(dir.path(), false).await;
+        run_pot_server(&core, dir.path()).await;
+        let before = core.pot.status().pid;
+
+        let interrupted = testing::offering("linux", Some(Package::Deb), 9).await;
+        interrupted.find("1.0.0").await.unwrap();
+        assert!(core.install_update(&interrupted, |_| {}).await.is_err());
+        assert_eq!(core.pot.status().pid, before, "there was no reason to stop it yet");
+
+        let updater = testing::offering("linux", Some(Package::Deb), testing::FILE.len()).await;
+        updater.find("1.0.0").await.unwrap();
+        assert!(core.install_update(&updater, |_| {}).await.unwrap_err().contains("package manager"));
+        let after = core.pot.status().pid;
+        assert!(after.is_some() && after != before);
+        core.shutdown().await;
     }
 
     #[tokio::test]
@@ -370,18 +421,10 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_reset_goes_on_when_the_extension_config_cannot_be_saved() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let (core, _events) = core(dir.path(), false).await;
         core.extension.stop().await.unwrap();
-        // Stands in for the server: it only has to keep running.
-        let server = dir.path().join("bin/neodlp-pot");
-        std::fs::create_dir(server.parent().unwrap()).unwrap();
-        std::fs::write(&server, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
-        core.settings.update(|s| s.downloads.use_potoken = true).await.unwrap();
-        core.sync_pot().await.unwrap();
-        assert!(core.pot.status().pid.is_some());
+        run_pot_server(&core, dir.path()).await;
 
         let config = dir.path().join("msghost-config.json");
         std::fs::remove_file(&config).unwrap();

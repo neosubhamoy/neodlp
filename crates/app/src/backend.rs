@@ -3,6 +3,7 @@
 
 use crate::pages::library::state::Show;
 use futures::FutureExt;
+use futures::channel::mpsc::UnboundedSender;
 use futures::future::BoxFuture;
 use gpui_kit::App;
 use image::RgbaImage;
@@ -18,8 +19,12 @@ use neodlp_core::paths::AppPaths;
 use neodlp_core::preview::player::{Player, PreviewError};
 use neodlp_core::settings::Settings;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use neodlp_core::updater::Updater;
+use neodlp_core::updater::install::Next;
+use neodlp_core::updater::manifest::Package;
 use neodlp_core::websocket::WsStatus;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::runtime::Handle;
 
@@ -49,6 +54,10 @@ pub trait Backend: 'static {
     fn ytdlp_version(&self) -> Reply<Result<String, String>>;
     /// Fails only when an update is already running.
     fn update_ytdlp(&self, channel: String) -> Reply<Result<UpdateOutcome, String>>;
+    /// Looks for a release of NeoDLP newer than `current` and returns its version.
+    fn find_app_update(&self, current: &'static str) -> Reply<Result<Option<String>, String>>;
+    /// Downloads and installs what was found. `progress` gets percentages.
+    fn install_app_update(&self, progress: UnboundedSender<f64>) -> Reply<Result<Next, String>>;
     /// Copies the integration files into place (macOS and Linux).
     fn register(&self) -> Reply<Result<(), String>>;
     fn update_kv(
@@ -108,16 +117,24 @@ pub struct CoreBackend {
     runtime: Handle,
     downloads_dir: PathBuf,
     thumbnails: Thumbnails,
+    updater: Arc<Updater>,
     flatpak: bool,
 }
 
 impl CoreBackend {
-    pub fn new(core: Core, runtime: Handle, paths: &AppPaths, flatpak: bool) -> Self {
+    pub fn new(
+        core: Core,
+        runtime: Handle,
+        paths: &AppPaths,
+        package: Option<Package>,
+        flatpak: bool,
+    ) -> Self {
         Self {
             core,
             runtime,
             downloads_dir: paths.downloads_dir.clone(),
             thumbnails: Thumbnails::new(&paths.cache_dir),
+            updater: Arc::new(Updater::new(package)),
             flatpak,
         }
     }
@@ -169,6 +186,21 @@ impl Backend for CoreBackend {
     fn update_ytdlp(&self, channel: String) -> Reply<Result<UpdateOutcome, String>> {
         let core = self.core.clone();
         self.run(async move { core.ytdlp.update(&channel).await })
+    }
+
+    fn find_app_update(&self, current: &'static str) -> Reply<Result<Option<String>, String>> {
+        let updater = self.updater.clone();
+        self.run(async move { updater.find(current).await })
+    }
+
+    fn install_app_update(&self, progress: UnboundedSender<f64>) -> Reply<Result<Next, String>> {
+        let (core, updater) = (self.core.clone(), self.updater.clone());
+        self.run(async move {
+            let tell = |percent| {
+                let _ = progress.unbounded_send(percent);
+            };
+            core.install_update(&updater, tell).await
+        })
     }
 
     fn register(&self) -> Reply<Result<(), String>> {

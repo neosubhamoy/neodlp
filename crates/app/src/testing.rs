@@ -6,7 +6,7 @@ use crate::pages::settings::state::AppTab;
 use crate::state::{AppState, Environment, Page};
 use crate::window::MainWindow;
 use futures::FutureExt;
-use futures::channel::oneshot;
+use futures::channel::{mpsc::UnboundedSender, oneshot};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 use image::RgbaImage;
@@ -18,6 +18,7 @@ use neodlp_core::logic::media::Media;
 use neodlp_core::preview::player::{Feed, Player, PreviewError};
 use neodlp_core::settings::Settings;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use neodlp_core::updater::install::Next;
 use neodlp_core::websocket::WsStatus;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -31,6 +32,12 @@ pub struct FakeBackend {
     calls: RefCell<Vec<String>>,
     pub loaded: RefCell<Result<Loaded, String>>,
     pub update: RefCell<Result<UpdateOutcome, String>>,
+    /// The version of a newer release.
+    pub release: RefCell<Result<Option<String>, String>>,
+    pub installing: RefCell<Result<Next, String>>,
+    /// Where the progress of installing goes.
+    pub install_progress: RefCell<Option<UnboundedSender<f64>>>,
+    pub hold_install: RefCell<Option<oneshot::Receiver<()>>>,
     pub registering: RefCell<Result<(), String>>,
     pub thumbnail: RefCell<Result<RgbaImage, String>>,
     pub metadata: RefCell<Result<Media, String>>,
@@ -71,6 +78,10 @@ impl FakeBackend {
             calls: RefCell::default(),
             loaded: RefCell::new(Ok(loaded)),
             update: RefCell::new(Ok(UpdateOutcome::Updated { elevated: false })),
+            release: RefCell::new(Ok(None)),
+            installing: RefCell::new(Ok(Next::Quit)),
+            install_progress: RefCell::default(),
+            hold_install: RefCell::default(),
             registering: RefCell::new(Ok(())),
             thumbnail: RefCell::new(Ok(RgbaImage::new(16, 9))),
             metadata: RefCell::new(Ok(Media::default())),
@@ -187,6 +198,17 @@ impl Backend for FakeBackend {
     fn update_ytdlp(&self, channel: String) -> Reply<Result<UpdateOutcome, String>> {
         self.called(format!("update_ytdlp {channel}"));
         ready(self.update.borrow().clone()).boxed()
+    }
+
+    fn find_app_update(&self, current: &'static str) -> Reply<Result<Option<String>, String>> {
+        self.called(format!("find_app_update {current}"));
+        ready(self.release.borrow().clone()).boxed()
+    }
+
+    fn install_app_update(&self, progress: UnboundedSender<f64>) -> Reply<Result<Next, String>> {
+        self.called("install_app_update");
+        *self.install_progress.borrow_mut() = Some(progress);
+        after(self.hold_install.take(), self.installing.borrow().clone())
     }
 
     fn register(&self) -> Reply<Result<(), String>> {
@@ -461,8 +483,25 @@ pub fn open_window_with(
     Rc<FakeBackend>,
     &mut VisualTestContext,
 ) {
+    open_window_on(Platform::Linux, backend, cx)
+}
+
+pub fn open_window_on(
+    platform: Platform,
+    backend: Rc<FakeBackend>,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<MainWindow>,
+    AppState,
+    Rc<FakeBackend>,
+    &mut VisualTestContext,
+) {
     let app = cx.update(|cx| {
-        let app = AppState::install(backend.clone(), Environment::test(), cx);
+        let environment = Environment {
+            platform,
+            ..Environment::test()
+        };
+        let app = AppState::install(backend.clone(), environment, cx);
         crate::theme::install(cx);
         crate::window::bind_keys(cx);
         app

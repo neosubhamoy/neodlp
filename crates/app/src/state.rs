@@ -239,6 +239,8 @@ pub struct Tools {
     pub updating_ytdlp: bool,
     /// A newer version of the app.
     pub app_update: Option<String>,
+    /// How much of it was downloaded, in percent, while it is being installed.
+    pub installing: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

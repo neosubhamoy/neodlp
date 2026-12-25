@@ -19,4 +19,5 @@ pub mod settings;
 pub mod sidecar;
 pub mod stored;
 pub mod tools;
+pub mod updater;
 pub mod websocket;

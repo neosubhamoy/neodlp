@@ -6,9 +6,9 @@ use gpui_kit::QuitMode;
 use neodlp_app::assets::Assets;
 use neodlp_app::backend::CoreBackend;
 use neodlp_app::lifecycle::{self, DesktopRequest};
-use neodlp_app::services::raise;
 use neodlp_app::services::single_instance::{self, Launch};
 use neodlp_app::services::tray::Tray;
+use neodlp_app::services::{package, raise};
 use neodlp_app::state::{AppState, Environment};
 use neodlp_app::{bridge, theme, window};
 use neodlp_core::app::{Core, CorePaths, open_database};
@@ -100,7 +100,13 @@ fn start_backend(runtime: &Runtime) -> Result<(CoreBackend, EventReceiver, bool)
     };
     let (core, events) = Core::new(core_paths, launcher, database);
     Ok((
-        CoreBackend::new(core, runtime.handle().clone(), &paths, flatpak),
+        CoreBackend::new(
+            core,
+            runtime.handle().clone(),
+            &paths,
+            package::current(),
+            flatpak,
+        ),
         events,
         flatpak,
     ))

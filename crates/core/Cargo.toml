@@ -12,25 +12,31 @@ serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = { version = "2", features = ["serde"] }
 tokio = { version = "1", features = ["full"] }
 sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio", "tls-native-tls"] }
+base64 = "0.22"
 directories = "6.0"
+flate2 = "1"
 futures-util = "0.3"
 tokio-tungstenite = "*"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libloading = "0.8"
 log = { version = "0.4", features = ["std"] }
 open = "5.4"
+minisign-verify = "0.3"
 regex = "1"
 reqwest = "0.13"
+semver = "1"
 shell-words = "1"
+tar = "0.4"
+tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros"] }
 ulid = "3"
-url = "2"
+url = { version = "2", features = ["serde"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Wdk_System_SystemServices"] }
 
 [dev-dependencies]
-tempfile = "3"
+minisign = "0.11"

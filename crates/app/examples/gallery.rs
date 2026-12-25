@@ -1,8 +1,9 @@
 //! Every component in every colour scheme, to compare with the design:
-//! `cargo run -p neodlp-app --example gallery -- [scheme] [light|dark] [dialog|confirm|toasts]`.
+//! `cargo run -p neodlp-app --example gallery -- [scheme] [light|dark] [dialog|confirm|update|toasts]`.
 //! The last one is open from the start.
 
 use futures::FutureExt as _;
+use futures::channel::mpsc::UnboundedSender;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, SharedString, Window, WindowBounds, WindowOptions};
@@ -10,6 +11,7 @@ use gpui_kit::{div, px, size};
 use image::{Rgba, RgbaImage};
 use neodlp_app::assets::Assets;
 use neodlp_app::backend::{Backend, Loaded, Reply};
+use neodlp_app::frame::update::UpdateDialog;
 use neodlp_app::state::{AppState, Environment};
 use neodlp_app::theme::{SCHEMES, show};
 use neodlp_app::ui::alert::{Alert, AlertVariant};
@@ -51,6 +53,7 @@ use neodlp_core::logic::paginate::Page;
 use neodlp_core::preview::player::{Player, PreviewError};
 use neodlp_core::settings::{ColorScheme, Settings, Theme};
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use neodlp_core::updater::install::Next;
 use neodlp_core::websocket::WsStatus;
 use serde_json::json;
 use std::rc::Rc;
@@ -108,6 +111,12 @@ impl Backend for Pictures {
         unimplemented!()
     }
     fn fetch_metadata(&self, _: &str) -> Reply<Result<Media, String>> {
+        unimplemented!()
+    }
+    fn find_app_update(&self, _: &'static str) -> Reply<Result<Option<String>, String>> {
+        unimplemented!()
+    }
+    fn install_app_update(&self, _: UnboundedSender<f64>) -> Reply<Result<Next, String>> {
         unimplemented!()
     }
     fn cancel_metadata_fetch(&self) {
@@ -215,6 +224,7 @@ struct Gallery {
     toasts: Entity<ToastState>,
     dialog: DialogHandle,
     confirm: DialogHandle,
+    update: Entity<UpdateDialog>,
 }
 
 impl Gallery {
@@ -230,6 +240,12 @@ impl Gallery {
             input.update(cx, |input, cx| input.set_value(value, window, cx));
             input
         };
+        if open == "update" {
+            AppState::get(cx).tools.update(cx, |tools, _| {
+                tools.app_update = Some("1.0.0".into());
+                tools.installing = Some(42.5);
+            });
+        }
         let gallery = Self {
             scheme,
             dark,
@@ -254,6 +270,7 @@ impl Gallery {
             toasts: cx.new(ToastState::new),
             dialog: DialogHandle::new(open == "dialog"),
             confirm: DialogHandle::new(open == "confirm"),
+            update: cx.new(|cx| UpdateDialog::new(window, cx)),
         };
         gallery.select.update(cx, |select, cx| {
             select.set_value(Some("MP4".into()), window, cx);
@@ -675,6 +692,7 @@ impl Render for Gallery {
                     ),
             )
             .child(self.dialogs(window, cx))
+            .child(self.update.clone())
             .child(self.toasts.clone())
     }
 }

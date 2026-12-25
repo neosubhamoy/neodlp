@@ -4,8 +4,8 @@
 use crate::backend::Loaded;
 use crate::state::{AppState, Page, ToastKind};
 use crate::window::{self, MainWindow};
-use futures::StreamExt;
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use futures::{FutureExt, StreamExt};
 use gpui_kit::{App, AsyncApp, Global, Task, Window, WindowBounds, WindowHandle};
 use neodlp_core::downloader::manager::LogLevel;
 use neodlp_core::kv::KvPairs;
@@ -14,11 +14,15 @@ use neodlp_core::logic::startup::{Facts, StartupPlan};
 use neodlp_core::logic::ytdlp_update::UpdateReport;
 use neodlp_core::paths::{APP_ID, APP_NAME};
 use neodlp_core::tools::ytdlp::Platform;
+use neodlp_core::updater::install::Next;
 use serde_json::Value;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The source of the app's own lines in the log viewer.
 const LOG_SOURCE: &str = "NEODLP";
+pub const UPDATE_ADVICE: &str = "A newer version of NeoDLP is available. Please update to the \
+                                 latest version for the best experience.";
 
 /// What the tray icon or a second launch of the app can ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +156,11 @@ pub fn before_closing(window: &mut Window, cx: &mut App) {
 
 /// Stops the downloads and helper programs, then ends the app.
 pub fn quit(cx: &mut App) {
+    quit_and_start(None, cx);
+}
+
+/// Starts the app at `next` once this one has ended.
+fn quit_and_start(next: Option<PathBuf>, cx: &mut App) {
     if quit_stage(cx) != Quit::No {
         return;
     }
@@ -166,6 +175,12 @@ pub fn quit(cx: &mut App) {
         shutdown.await;
         cx.update(|cx| {
             cx.global_mut::<Lifecycle>().quit = Quit::Done;
+            if let Some(path) = next {
+                cx.set_restart_path(path);
+                cx.set_restart_arguments(Vec::new());
+                // Also quits, if the new one can be started.
+                cx.restart();
+            }
             cx.quit();
         });
     })
@@ -274,6 +289,9 @@ async fn load(cx: &mut AsyncApp) {
         read_ytdlp_version(cx);
         if plan.register {
             register(cx).detach();
+        }
+        if plan.check_app_update {
+            check_app_update(cx).detach();
         }
         if plan.update_ytdlp {
             update_ytdlp(cx).detach();
@@ -404,6 +422,88 @@ pub fn update_ytdlp(cx: &mut App) -> Task<()> {
     })
 }
 
+/// Looks for a new version of the app and announces it.
+fn check_app_update(cx: &mut App) -> Task<()> {
+    let app = AppState::get(cx);
+    let search = app.backend.find_app_update(app.environment.version);
+    cx.spawn(async move |cx| {
+        let found = search.await;
+        cx.update(|cx| match found {
+            Ok(Some(version)) => {
+                let message = format!("App update available v{version}");
+                app.log(LogLevel::Info, LOG_SOURCE, message, cx);
+                let settings = &app.settings.read(cx).values;
+                if settings.enable_notifications && settings.update_notification {
+                    let title = format!("Update Available (v{version})");
+                    crate::bridge::notify("app-update", &title, UPDATE_ADVICE, cx);
+                }
+                app.tools.update(cx, |tools, cx| {
+                    tools.app_update = Some(version);
+                    cx.notify();
+                });
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let message = format!("Could not check for a new version of NeoDLP: {e}");
+                app.log(LogLevel::Warning, LOG_SOURCE, message, cx);
+            }
+        });
+    })
+}
+
+/// Installs the new version, then ends the app so that it starts as the new one.
+pub fn install_app_update(cx: &mut App) -> Task<()> {
+    let app = AppState::get(cx);
+    let tools = app.tools.read(cx);
+    let Some(version) = tools.app_update.clone() else {
+        return Task::ready(());
+    };
+    if tools.installing.is_some() || app.downloads.read(cx).ongoing() > 0 {
+        return Task::ready(());
+    }
+    let message = format!("Downloading and installing app update v{version}");
+    app.log(LogLevel::Info, LOG_SOURCE, message, cx);
+    set_installing(&app, Some(0.), cx);
+    let (sender, mut progress) = unbounded();
+    let install = app.backend.install_app_update(sender);
+    cx.spawn(async move |cx| {
+        let show_progress = async {
+            let cx = cx.clone();
+            while let Some(mut percent) = progress.next().await {
+                while let Ok(newer) = progress.try_recv() {
+                    percent = newer;
+                }
+                let percent = (percent * 10.).round() / 10.;
+                cx.update(|cx| set_installing(&app, Some(percent), cx));
+            }
+        };
+        // Done with the installation, whoever still holds the other end of the channel.
+        let installed = futures::select_biased! {
+            installed = install.fuse() => installed,
+            () = show_progress.then(|()| futures::future::pending()).fuse() => unreachable!(),
+        };
+        cx.update(|cx| match installed {
+            Ok(Next::Quit) => quit(cx),
+            Ok(Next::Restart(path)) => quit_and_start(Some(path), cx),
+            Err(e) => {
+                set_installing(&app, None, cx);
+                let message = format!("Could not install the app update: {e}");
+                app.log(LogLevel::Error, LOG_SOURCE, message, cx);
+                app.toast(ToastKind::Error, "Update failed", e, cx);
+            }
+        });
+    })
+}
+
+fn set_installing(app: &AppState, percent: Option<f64>, cx: &mut App) {
+    app.tools.update(cx, |tools, cx| {
+        if tools.installing != percent {
+            tools.installing = percent;
+            cx.notify();
+        }
+    });
+}
+
 fn set_updating(app: &AppState, updating: bool, cx: &mut App) {
     app.tools.update(cx, |tools, cx| {
         tools.updating_ytdlp = updating;
@@ -434,6 +534,7 @@ mod tests {
     use gpui_kit::{Decorations, Tiling, test::TestWindowExt};
     use gpui_kit::{TestAppContext, VisualTestContext, px, size};
     use neodlp_core::tools::ytdlp::UpdateOutcome;
+    use neodlp_core::updater::install::Next;
     use serde_json::json;
     use std::rc::Rc;
 
@@ -497,7 +598,13 @@ mod tests {
         let (backend, app) = start_app(loaded(), cx);
         assert_eq!(
             backend.calls(),
-            ["launch", "load", "set_download_dir \"\"", "ytdlp_version"]
+            [
+                "launch",
+                "load",
+                "set_download_dir \"\"",
+                "ytdlp_version",
+                "find_app_update 1.0.0"
+            ]
         );
         assert_eq!(cx.windows().len(), 1);
         assert_eq!(
@@ -720,6 +827,145 @@ mod tests {
             assert_eq!(toasts, ["Update successful"]);
             assert!(!app.tools.read(cx).updating_ytdlp);
         });
+    }
+
+    fn last_log(app: &AppState, cx: &App) -> String {
+        let logs = app.logs.read(cx);
+        logs.iter().next_back().unwrap().message.clone()
+    }
+
+    fn with_release(
+        loaded: Loaded,
+        environment: Environment,
+        cx: &mut TestAppContext,
+    ) -> (Rc<FakeBackend>, AppState) {
+        let backend = FakeBackend::new(loaded);
+        *backend.release.borrow_mut() = Ok(Some("2.0.0".into()));
+        let app = start_with(&backend, environment, false, cx);
+        (backend, app)
+    }
+
+    #[gpui_kit::test]
+    fn a_new_version_of_the_app_is_announced(cx: &mut TestAppContext) {
+        let mut loaded = loaded();
+        loaded.settings.enable_notifications = true;
+        loaded.settings.update_notification = true;
+        let (_, app) = with_release(loaded, Environment::test(), cx);
+        cx.update(|cx| {
+            assert_eq!(app.tools.read(cx).app_update.as_deref(), Some("2.0.0"));
+            assert_eq!(last_log(&app, cx), "App update available v2.0.0");
+        });
+        let shown = cx.shown_system_notifications();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].title, "Update Available (v2.0.0)");
+    }
+
+    #[gpui_kit::test]
+    fn the_announcement_can_be_turned_off(cx: &mut TestAppContext) {
+        let mut loaded = loaded();
+        loaded.settings.enable_notifications = true;
+        loaded.settings.update_notification = false;
+        let (_, app) = with_release(loaded, Environment::test(), cx);
+        assert!(cx.shown_system_notifications().is_empty());
+        cx.update(|cx| {
+            assert!(
+                app.tools.read(cx).app_update.is_some(),
+                "still in the sidebar"
+            )
+        });
+    }
+
+    #[gpui_kit::test]
+    fn flatpak_does_not_look_for_versions(cx: &mut TestAppContext) {
+        let flatpak = Environment {
+            flatpak: true,
+            ..Environment::test()
+        };
+        let (backend, app) = with_release(loaded(), flatpak, cx);
+        let calls = backend.calls();
+        assert!(!calls.iter().any(|call| call.starts_with("find_app_update")));
+        cx.update(|cx| assert_eq!(app.tools.read(cx).app_update, None));
+    }
+
+    /// Being offline is nothing to bother the user with.
+    #[gpui_kit::test]
+    fn a_failed_check_is_only_logged(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        *backend.release.borrow_mut() = Err("offline".into());
+        let app = start_with(&backend, Environment::test(), false, cx);
+        cx.update(|cx| {
+            assert!(last_log(&app, cx).contains("offline"));
+            assert_eq!(app.toasts.read(cx).iter().count(), 0);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_app_quits_for_the_installer(cx: &mut TestAppContext) {
+        let (backend, app) = with_release(loaded(), Environment::test(), cx);
+        let (release, hold) = oneshot::channel();
+        backend.hold_install.replace(Some(hold));
+        cx.update(install_app_update).detach();
+        cx.update(install_app_update).detach();
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(app.tools.read(cx).installing, Some(0.)));
+        let progress = backend.install_progress.take().unwrap();
+        for percent in [12., 33.333] {
+            progress.unbounded_send(percent).unwrap();
+        }
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(app.tools.read(cx).installing, Some(33.3)));
+        assert_eq!(cx.update(|cx| quit_stage(cx)), Quit::No);
+
+        release.send(()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| quit_stage(cx)), Quit::Done);
+        let calls = backend.calls();
+        let count = |name: &str| calls.iter().filter(|call| *call == name).count();
+        assert_eq!((count("install_app_update"), count("shutdown")), (1, 1));
+    }
+
+    #[gpui_kit::test]
+    fn the_replaced_app_is_started_again(cx: &mut TestAppContext) {
+        let (backend, _) = with_release(loaded(), Environment::test(), cx);
+        *backend.installing.borrow_mut() = Ok(Next::Restart("/Applications/NeoDLP.app".into()));
+        let mut restarted = cx.expect_restart();
+        cx.update(install_app_update).detach();
+        cx.run_until_parked();
+        assert_eq!(backend.calls().last().unwrap(), "shutdown");
+        let (path, arguments) = restarted.try_recv().unwrap().expect("no restart");
+        assert_eq!(path, Some("/Applications/NeoDLP.app".into()));
+        assert!(
+            arguments.is_empty(),
+            "not hidden, even if it was started so"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_installation_leaves_the_app_running(cx: &mut TestAppContext) {
+        let (backend, app) = with_release(loaded(), Environment::test(), cx);
+        *backend.installing.borrow_mut() = Err("bad signature".into());
+        cx.update(install_app_update).detach();
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| quit_stage(cx)), Quit::No);
+        cx.update(|cx| {
+            let tools = app.tools.read(cx);
+            assert_eq!((tools.installing, tools.app_update.is_some()), (None, true));
+            let toast = app.toasts.read(cx).iter().next().unwrap().clone();
+            assert_eq!(
+                (toast.kind, toast.description.as_ref()),
+                (ToastKind::Error, "bad signature")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn downloads_are_not_interrupted_by_an_update(cx: &mut TestAppContext) {
+        let mut loaded = loaded();
+        loaded.downloads = vec![download("a", "downloading")];
+        let (backend, _) = with_release(loaded, Environment::test(), cx);
+        cx.update(install_app_update).detach();
+        cx.run_until_parked();
+        assert!(!backend.calls().contains(&"install_app_update".to_string()));
     }
 
     #[gpui_kit::test]
