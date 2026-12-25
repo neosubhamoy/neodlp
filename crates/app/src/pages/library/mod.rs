@@ -12,7 +12,7 @@ use crate::ui::badge::Badge;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::checkbox::Checkbox;
 use crate::ui::dialog::DialogHandle;
-use crate::ui::label::label;
+use crate::ui::label::{OnChange, label_for};
 use crate::ui::tabs::{Tab as TabItem, Tabs};
 use crate::ui::theme::UiTheme;
 use crate::widgets::empty::empty;
@@ -209,10 +209,11 @@ impl LibraryPage {
 
     fn remove_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let delete_files = self.delete_files;
-        let check = cx.listener(|this, checked: &bool, _, cx| {
+        let check: OnChange = Rc::new(cx.listener(|this, checked: &bool, _, cx| {
             this.delete_files = *checked;
             cx.notify();
-        });
+        }));
+        let toggle = check.clone();
         let (library, removing) = (self.library.clone(), self.removing.clone());
         alert_dialog_with(
             "remove-dialog",
@@ -237,9 +238,16 @@ impl LibraryPage {
                                 Checkbox::new("delete-files")
                                     .aria_label("Delete downloaded file")
                                     .checked(delete_files)
-                                    .on_change(check),
+                                    .on_change(move |on, window, cx| check(on, window, cx)),
                             )
-                            .child(label("Delete downloaded file", cx)),
+                            .child(label_for(
+                                "delete-files",
+                                "Delete downloaded file",
+                                delete_files,
+                                false,
+                                toggle,
+                                cx,
+                            )),
                     ),
                     cx,
                 )

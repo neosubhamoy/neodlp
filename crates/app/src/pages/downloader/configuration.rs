@@ -7,7 +7,7 @@ use crate::ui::dialog::{
     DialogHandle, dialog_close, dialog_description, dialog_header, dialog_popup, dialog_title,
     dialog_with,
 };
-use crate::ui::label::label;
+use crate::ui::label::{OnChange, label, label_for};
 use crate::ui::radio_group::RadioGroup;
 use crate::ui::switch::Switch;
 use crate::ui::tabs::{Tab, Tabs};
@@ -19,6 +19,7 @@ use gpui_kit::{App, Context, Div, Entity, SharedString, Subscription, Window, di
 use neodlp_core::downloader::model::{DownloadConfig, FileType};
 use neodlp_core::downloader::settings::DownloadSettings;
 use neodlp_core::logic::selection::{DownloadMode, Selection};
+use std::rc::Rc;
 
 const COMMANDS: &str = "commands";
 /// Leaves it to the settings.
@@ -183,7 +184,19 @@ fn options(downloader: &Entity<Downloader>, cx: &App) -> Div {
     let (kind, formats) = output_formats(selection, file_type);
     let embeds_thumbnail = selection.embeds_thumbnail(file_type, &settings);
     let to = || downloader.clone();
-    let (output, sponsorblock, metadata, thumbnail, crop) = (to(), to(), to(), to(), to());
+    let (output, sponsorblock) = (to(), to());
+    let on_change = |set: fn(&mut DownloadConfig, bool)| -> OnChange {
+        let downloader = to();
+        Rc::new(move |on, _, cx| change(&downloader, cx, |config| set(config, *on)))
+    };
+    let metadata = on_change(|config, on| config.embed_metadata = Some(on));
+    let thumbnail = on_change(|config, on| config.embed_thumbnail = Some(on));
+    let crop = on_change(|config, on| config.square_crop_thumbnail = Some(on));
+    let (metadata_label, thumbnail_label, crop_label) =
+        (metadata.clone(), thumbnail.clone(), crop.clone());
+    let embeds_metadata = selection.embeds_metadata(file_type, &settings);
+    let crops = config.square_crop_thumbnail.unwrap_or(false);
+    let no_crop = off || !embeds_thumbnail;
     let format = config.output_format.as_deref();
     let segments = config.sponsorblock.as_deref();
     let row = || div().flex().items_center().gap(theme.space(2.));
@@ -233,13 +246,18 @@ fn options(downloader: &Entity<Downloader>, cx: &App) -> Div {
                 .child(
                     Switch::new("embed-metadata")
                         .aria_label("Embed Metadata")
-                        .checked(selection.embeds_metadata(file_type, &settings))
+                        .checked(embeds_metadata)
                         .disabled(off)
-                        .on_change(move |on, _, cx| {
-                            change(&metadata, cx, |config| config.embed_metadata = Some(*on))
-                        }),
+                        .on_change(move |on, window, cx| metadata(on, window, cx)),
                 )
-                .child(label("Embed Metadata", cx)),
+                .child(label_for(
+                    "embed-metadata",
+                    "Embed Metadata",
+                    embeds_metadata,
+                    off,
+                    metadata_label,
+                    cx,
+                )),
         )
         .child(
             row()
@@ -248,11 +266,16 @@ fn options(downloader: &Entity<Downloader>, cx: &App) -> Div {
                         .aria_label("Embed Thumbnail")
                         .checked(embeds_thumbnail)
                         .disabled(off)
-                        .on_change(move |on, _, cx| {
-                            change(&thumbnail, cx, |config| config.embed_thumbnail = Some(*on))
-                        }),
+                        .on_change(move |on, window, cx| thumbnail(on, window, cx)),
                 )
-                .child(label("Embed Thumbnail", cx))
+                .child(label_for(
+                    "embed-thumbnail",
+                    "Embed Thumbnail",
+                    embeds_thumbnail,
+                    off,
+                    thumbnail_label,
+                    cx,
+                ))
                 .child(
                     row()
                         .ml(theme.space(4.))
@@ -260,15 +283,18 @@ fn options(downloader: &Entity<Downloader>, cx: &App) -> Div {
                         .child(
                             Checkbox::new("square-crop")
                                 .aria_label("Square Crop")
-                                .checked(config.square_crop_thumbnail.unwrap_or(false))
-                                .disabled(off || !embeds_thumbnail)
-                                .on_change(move |on, _, cx| {
-                                    change(&crop, cx, |config| {
-                                        config.square_crop_thumbnail = Some(*on)
-                                    })
-                                }),
+                                .checked(crops)
+                                .disabled(no_crop)
+                                .on_change(move |on, window, cx| crop(on, window, cx)),
                         )
-                        .child(label("Square Crop", cx)),
+                        .child(label_for(
+                            "square-crop",
+                            "Square Crop",
+                            crops,
+                            no_crop,
+                            crop_label,
+                            cx,
+                        )),
                 ),
         )
 }
@@ -383,6 +409,23 @@ mod tests {
         cx.update(|window, _| {
             window.find_by_label("Auto - MP4 (1920x1080) • SPBLOCK • 3.94 MB");
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_names_of_the_embedding_options_can_be_clicked(cx: &mut TestAppContext) {
+        let (app, _, cx) = open_found(video(), cx);
+        click("open-configuration", cx);
+        click("square-crop-label", cx);
+        assert_eq!(config(&app, cx).square_crop_thumbnail, None, "disabled");
+        for on in [true, false] {
+            click("embed-metadata-label", cx);
+            assert_eq!(config(&app, cx).embed_metadata, Some(on));
+        }
+        click("embed-thumbnail-label", cx);
+        click("square-crop-label", cx);
+        let changed = config(&app, cx);
+        assert_eq!(changed.embed_thumbnail, Some(true));
+        assert_eq!(changed.square_crop_thumbnail, Some(true));
     }
 
     #[gpui_kit::test]

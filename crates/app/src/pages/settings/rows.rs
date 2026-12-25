@@ -2,7 +2,7 @@
 
 use crate::settings::save;
 use crate::state::AppState;
-use crate::ui::label::label;
+use crate::ui::label::{OnChange, label_for};
 use crate::ui::radio_group::RadioGroup;
 use crate::ui::select::{SelectEvent, SelectItem, SelectState};
 use crate::ui::switch::Switch;
@@ -11,8 +11,7 @@ use crate::ui::toggle_group::ToggleGroupItem;
 use crate::widgets::notice::radio;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, FontWeight, Rgba, SharedString, Subscription, TestSupportExt as _,
-    Window, div,
+    App, Context, Div, Entity, FontWeight, Rgba, SharedString, Subscription, Window, div,
 };
 use neodlp_core::settings::Settings;
 use std::rc::Rc;
@@ -111,7 +110,7 @@ pub fn switch_row(
     on_change: impl Fn(bool, &mut App) + 'static,
     cx: &App,
 ) -> Div {
-    let on_change = Rc::new(on_change);
+    let on_change: OnChange = Rc::new(move |on, _, cx| on_change(*on, cx));
     let toggle = on_change.clone();
     div()
         .flex()
@@ -122,16 +121,9 @@ pub fn switch_row(
                 .aria_label(name)
                 .checked(on)
                 .disabled(disabled)
-                .on_change(move |on, _, cx| on_change(*on, cx)),
+                .on_change(move |on, window, cx| on_change(on, window, cx)),
         )
-        .child(
-            label(name, cx)
-                .id(SharedString::from(format!("{id}-label")))
-                .test_support()
-                .when(!disabled, |label| {
-                    label.on_click(move |_, _, cx| toggle(!on, cx))
-                }),
-        )
+        .child(label_for(id, name, on, disabled, toggle, cx))
 }
 
 /// A [`switch_row`] for a setting.

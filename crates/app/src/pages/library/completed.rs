@@ -330,6 +330,20 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_name_of_the_box_checks_it_too(cx: &mut TestAppContext) {
+        let (_, backend, cx) = open_library(vec![completed("a")], cx);
+        for (clicks, delete) in [(1, true), (2, false)] {
+            click("remove-a", cx);
+            for _ in 0..clicks {
+                click("delete-files-label", cx);
+            }
+            click("remove-yes", cx);
+            let expected = format!("remove_download a delete={delete}");
+            assert_eq!(removals(&backend).last(), Some(&expected));
+        }
+    }
+
+    #[gpui_kit::test]
     fn badges_need_a_wide_window(cx: &mut TestAppContext) {
         let mut video = completed("a");
         video.record.vcodec = Some("av01".into());
