@@ -38,7 +38,9 @@ cat app.log
 # The app copies its yt-dlp to where it can be updated.
 test -x ~/.var/app/$ID/data/yt-dlp/yt-dlp || { echo "::error::yt-dlp was not installed"; CODE=1; }
 for PROGRAM in ffmpeg ffprobe aria2c deno neodlp-pot; do
-    flatpak run --command=sh "$ID" -c "command -v $PROGRAM" || { echo "::error::$PROGRAM is missing"; CODE=1; }
+    case $PROGRAM in ff*) VERSION=-version ;; *) VERSION=--version ;; esac
+    flatpak run --command=$PROGRAM "$ID" $VERSION > version.txt || { echo "::error::$PROGRAM doesn't run"; CODE=1; }
+    head -n 1 version.txt
 done
 if [ -n "$TOOL" ]; then
     echo "== Play a video with mpv"

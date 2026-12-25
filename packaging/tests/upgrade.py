@@ -33,6 +33,9 @@ PORT = 8765
 SYSTEM = platform.system()
 ARM = platform.machine().lower() in ("arm64", "aarch64")
 HOME = Path.home()
+# GitHub's machines set these to the folders of another user than the one these tests run as.
+for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+    os.environ.pop(name, None)
 TEMP = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "neodlp-upgrade"
 CONFIG = {
     "Windows": Path(os.environ.get("APPDATA", "")),
@@ -214,6 +217,7 @@ def add_data(exe):
     finally:
         app.kill()
         stop_all()
+        print((TEMP / "old.log").read_text(errors="replace"))
     database = open_database()
     database.execute("INSERT INTO video_info (video_id, title, url, host) VALUES ('v1', 'Täst 视频', 'https://x.example/v1', 'x')")
     database.execute(
@@ -376,7 +380,8 @@ def main(kind, way, folder, tool=None):
     new = list(folder.glob(pattern.replace("*", NEW, 1)))
     expect(len(new) == 1, f"Expected one package {pattern}, found {new}")
     old = TEMP / pattern.replace("*", OLD)
-    if (folder / old.name).exists():
+    # On macOS the new one has the same name.
+    if "*" in pattern and (folder / old.name).exists():
         shutil.copy(folder / old.name, old)
     else:
         download(f"https://github.com/neosubhamoy/neodlp/releases/download/v{OLD}/{old.name}", old)

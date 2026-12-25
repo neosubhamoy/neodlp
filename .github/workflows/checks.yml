@@ -129,6 +129,7 @@ jobs:
         with:
           workspaces: './ -> src-tauri/target'
           key: packages
+          cache-on-failure: true
 
       - name: 📥 Download binaries
         run: cargo xtask download ${{ matrix.target }}
@@ -226,7 +227,8 @@ jobs:
       - name: 🍎 Check the disk image
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: |
-          hdiutil attach -nobrowse -mountpoint /tmp/neodlp-dmg out/*.dmg
+          # It asks whether the user agrees to the licence.
+          echo Y | PAGER=cat hdiutil attach -nobrowse -mountpoint /tmp/neodlp-dmg out/*.dmg
           test -d /tmp/neodlp-dmg/NeoDLP.app
           vtool -show-build /tmp/neodlp-dmg/NeoDLP.app/Contents/MacOS/neodlp
           plutil -p /tmp/neodlp-dmg/NeoDLP.app/Contents/Info.plist
@@ -251,7 +253,7 @@ jobs:
       - name: 🛠️ Prepare
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder xvfb dbus-x11
+          sudo apt-get install -y flatpak flatpak-builder libarchive-tools xvfb dbus-x11
 
       # Fails without a network when Cargo.lock has changed: cargo-sources.json has to follow it.
       - name: 📦 Build and use it
