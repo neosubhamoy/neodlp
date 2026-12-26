@@ -105,7 +105,6 @@ fn start_backend(runtime: &Runtime) -> Result<(CoreBackend, EventReceiver, bool)
             runtime.handle().clone(),
             &paths,
             package::current(),
-            flatpak,
         ),
         events,
         flatpak,

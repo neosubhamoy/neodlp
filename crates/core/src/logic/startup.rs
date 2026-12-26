@@ -2,7 +2,7 @@
 
 use crate::downloader::manager::Paths;
 use crate::tools::ytdlp::Platform;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const YTDLP_UPDATE_INTERVAL_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -44,15 +44,18 @@ impl StartupPlan {
     }
 }
 
+/// For unfinished downloads, below the system's folder for temporary files.
+pub fn partial_dir(temp: &Path) -> PathBuf {
+    temp.join("com.neosubhamoy.neodlp").join("downloads")
+}
+
 /// Where downloads go. `chosen` is the `download_dir` setting, empty for the default.
 /// These locations can't change: paused downloads resume from their partial files.
-pub fn download_paths(chosen: &str, downloads: &Path, temp: &Path, flatpak: bool) -> Paths {
+/// `temp` is the system's folder for temporary files, or nothing if it is of no use: on Linux it is
+/// often in memory and too small for a video, and Flatpak's doesn't last.
+pub fn download_paths(chosen: &str, downloads: &Path, temp: Option<&Path>) -> Paths {
     let app_dir = downloads.join("NeoDLP");
-    let temp_dir = if flatpak {
-        app_dir.join(".tempdownloads")
-    } else {
-        temp.join("com.neosubhamoy.neodlp").join("downloads")
-    };
+    let temp_dir = temp.map_or_else(|| app_dir.join(".tempdownloads"), partial_dir);
     let text = |path: &Path| path.to_string_lossy().into_owned();
     Paths {
         temp_dir: text(&temp_dir),
@@ -126,13 +129,13 @@ mod tests {
 
     #[test]
     fn downloads_go_to_an_app_folder_unless_another_was_chosen() {
-        let paths = |chosen, flatpak| download_paths(chosen, Path::new("/dl"), Path::new("/tmp"), flatpak);
+        let paths = |chosen, temp| download_paths(chosen, Path::new("/dl"), temp);
         let join = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>().to_string_lossy().into_owned();
-        let p = paths("", false);
+        let p = paths("", Some(Path::new("/tmp")));
         assert_eq!(p.download_dir, join(&["/dl", "NeoDLP"]));
         assert_eq!(p.temp_dir, join(&["/tmp", "com.neosubhamoy.neodlp", "downloads"]));
-        let p = paths("/videos", true);
+        let p = paths("/videos", None);
         assert_eq!(p.download_dir, "/videos");
-        assert_eq!(p.temp_dir, join(&["/dl", "NeoDLP", ".tempdownloads"]), "the sandbox's /tmp doesn't last");
+        assert_eq!(p.temp_dir, join(&["/dl", "NeoDLP", ".tempdownloads"]));
     }
 }

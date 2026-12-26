@@ -8,13 +8,14 @@ use futures::future::BoxFuture;
 use gpui_kit::App;
 use image::RgbaImage;
 use neodlp_core::app::Core;
+use neodlp_core::downloader::files::move_partial;
 use neodlp_core::downloader::manager::{MetadataParams, Paths, StartParams};
 use neodlp_core::downloader::repo::DownloadState;
 use neodlp_core::images::Thumbnails;
 use neodlp_core::kv::KvPairs;
 use neodlp_core::links::{self, Browser};
 use neodlp_core::logic::media::Media;
-use neodlp_core::logic::startup::download_paths;
+use neodlp_core::logic::startup::{download_paths, partial_dir};
 use neodlp_core::paths::AppPaths;
 use neodlp_core::preview::player::{Player, PreviewError};
 use neodlp_core::settings::Settings;
@@ -118,7 +119,6 @@ pub struct CoreBackend {
     downloads_dir: PathBuf,
     thumbnails: Thumbnails,
     updater: Arc<Updater>,
-    flatpak: bool,
 }
 
 impl CoreBackend {
@@ -127,7 +127,6 @@ impl CoreBackend {
         runtime: Handle,
         paths: &AppPaths,
         package: Option<Package>,
-        flatpak: bool,
     ) -> Self {
         Self {
             core,
@@ -135,7 +134,6 @@ impl CoreBackend {
             downloads_dir: paths.downloads_dir.clone(),
             thumbnails: Thumbnails::new(&paths.cache_dir),
             updater: Arc::new(Updater::new(package)),
-            flatpak,
         }
     }
 
@@ -155,7 +153,18 @@ impl Backend for CoreBackend {
 
     fn load(&self) -> Reply<Result<Loaded, String>> {
         let core = self.core.clone();
+        let new = PathBuf::from(self.download_paths("").temp_dir);
         self.run(async move {
+            // Nothing is downloaded yet. Earlier versions kept unfinished files there.
+            if cfg!(target_os = "linux") {
+                let moving = move || move_partial(&partial_dir(&std::env::temp_dir()), &new);
+                match tokio::task::spawn_blocking(moving).await {
+                    Ok(Ok(0)) => {}
+                    Ok(Ok(count)) => log::info!("Moved {count} unfinished file(s) out of the temporary folder"),
+                    Ok(Err(e)) => log::warn!("Could not move all unfinished downloads: {e}"),
+                    Err(e) => log::warn!("Could not move unfinished downloads: {e}"),
+                }
+            }
             let text = |e: &dyn std::fmt::Display| e.to_string();
             Ok(Loaded {
                 settings: core.settings.load().await.map_err(|e| text(&e))?,
@@ -167,8 +176,8 @@ impl Backend for CoreBackend {
     }
 
     fn download_paths(&self, chosen: &str) -> Paths {
-        let temp = std::env::temp_dir();
-        download_paths(chosen, &self.downloads_dir, &temp, self.flatpak)
+        let temp = (!cfg!(target_os = "linux")).then(std::env::temp_dir);
+        download_paths(chosen, &self.downloads_dir, temp.as_deref())
     }
 
     fn set_download_dir(&self, chosen: &str) {
