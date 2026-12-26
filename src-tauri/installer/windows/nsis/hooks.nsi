@@ -1,4 +1,6 @@
 !macro NSIS_HOOK_POSTINSTALL
+  ; Up to 0.4.5 it was a program. The uninstaller no longer knows it
+  Delete "$INSTDIR\neodlp-pot.exe"
   ; Add Registry Keys for Chrome Native Messaging Host
   WriteRegStr HKCU "Software\Google\Chrome\NativeMessagingHosts\com.neosubhamoy.neodlp" "" "$INSTDIR\chrome.json"
   ; Add Registry Keys for Firefox Native Messaging Host

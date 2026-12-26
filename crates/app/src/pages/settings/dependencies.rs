@@ -75,12 +75,12 @@ const BINARIES: [Dependency; 6] = [
         "https://github.com/aria2/aria2/blob/master/COPYING",
     ),
     dependency(
-        "bgutil-pot-rs",
-        "BgUtils POT Provider (Rust)",
-        "A high-performance YouTube POT (Proof-of-Origin Token) provider implemented in Rust",
-        "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs",
-        "GPLv3+",
-        "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/blob/master/LICENSE",
+        "bgutils",
+        "BgUtils",
+        "A JavaScript library for interfacing with BotGuard, which makes PO (Proof-of-Origin) tokens",
+        "https://github.com/LuanRT/BgUtils",
+        "MIT",
+        "https://github.com/LuanRT/BgUtils/blob/main/LICENSE",
     ),
 ];
 

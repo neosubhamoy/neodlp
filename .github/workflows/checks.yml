@@ -9,6 +9,7 @@ on:
       - 'crates/**'
       - 'xtask/**'
       - 'packaging/**'
+      - 'pot-server/**'
       - 'flatpak/**'
       - 'src-tauri/icons/**'
       - 'src-tauri/installer/**'
@@ -91,6 +92,37 @@ jobs:
           kill $FIRST $SECOND 2>/dev/null || true
           cat app.log second.log
           exit ${CODE:-0}
+
+  pot-server:
+    name: PO-token server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: pot-server
+    steps:
+      - name: 🚚 Checkout repository
+        uses: actions/checkout@v7
+
+      - name: 📦 Setup node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+          cache-dependency-path: pot-server/package-lock.json
+
+      # The app is shipped with the committed file.
+      - name: 📦 Build it and compare
+        run: |
+          npm ci --ignore-scripts
+          node build.mjs
+          git diff --exit-code --stat --text -- ../src-tauri/resources/pot || { echo "::error::Run 'npm run build' in pot-server and commit the result"; exit 1; }
+
+      - name: 🧪 Test
+        run: |
+          cargo xtask download linux-x64 deno
+          mkdir bin && cp ../src-tauri/binaries/deno-x86_64-unknown-linux-gnu bin/deno
+          PATH="$PWD/bin:$PATH" npm test
 
   packages:
     name: Packages (${{ matrix.target }})

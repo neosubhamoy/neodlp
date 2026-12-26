@@ -37,7 +37,7 @@ flatpak kill "$ID" || true
 cat app.log
 # The app copies its yt-dlp to where it can be updated.
 test -x ~/.var/app/$ID/data/yt-dlp/yt-dlp || { echo "::error::yt-dlp was not installed"; CODE=1; }
-for PROGRAM in ffmpeg ffprobe aria2c deno neodlp-pot; do
+for PROGRAM in ffmpeg ffprobe aria2c deno; do
     case $PROGRAM in ff*) VERSION=-version ;; *) VERSION=--version ;; esac
     flatpak run --command=$PROGRAM "$ID" $VERSION > version.txt || { echo "::error::$PROGRAM doesn't run"; CODE=1; }
     head -n 1 version.txt
@@ -52,5 +52,7 @@ if [ -n "$TOOL" ]; then
     flatpak run --command=sh "$ID" -c "cd '$DIR' &&
         ffmpeg -y -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30:duration=6 clip.mkv &&
         ./package_check play '$DIR/clip.mkv'" || { echo "::error::The preview doesn't work"; CODE=1; }
+    echo "== Make a PO token"
+    flatpak run --command="$DIR/package_check" "$ID" token || { echo "::error::There is no PO token"; CODE=1; }
 fi
 exit $CODE

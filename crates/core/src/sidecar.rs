@@ -1,4 +1,4 @@
-//! The one place that knows how the app's helper programs (yt-dlp, neodlp-pot, ...) are located.
+//! The one place that knows how the app's helper programs (yt-dlp, deno, ...) are located.
 //! Every spawn site goes through [`Launcher`], so they cannot drift apart.
 
 use std::ffi::OsString;
@@ -8,7 +8,7 @@ use tokio::process::Command;
 /// What to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Program {
-    /// A binary bundled with the app (`externalBin`), such as `yt-dlp` or `neodlp-pot`.
+    /// A binary bundled with the app (`externalBin`), such as `yt-dlp` or `deno`.
     Sidecar(&'static str),
     /// An explicit path, e.g. a copy of yt-dlp that the user has permission to update.
     Path(PathBuf),
@@ -162,8 +162,8 @@ mod tests {
     #[test]
     fn flatpak_finds_other_tools_on_the_path() {
         assert_eq!(
-            launcher(true).program_path(&Program::Sidecar("neodlp-pot")),
-            Path::new("neodlp-pot")
+            launcher(true).program_path(&Program::Sidecar("deno")),
+            Path::new("deno")
         );
     }
 

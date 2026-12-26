@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Made by pot-server/build.mjs
+src-tauri/resources/pot/* linguist-generated -diff

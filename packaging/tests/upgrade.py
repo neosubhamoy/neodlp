@@ -285,16 +285,16 @@ def check_files(kind):
     """What a package manager doesn't tell by itself."""
     if kind == "app":
         contents = Path("/Applications/NeoDLP.app/Contents")
-        names = ["Frameworks/libmpv.dylib", "Resources/licenses/README.txt", "Resources/yt-dlp-plugins"]
-        names += [f"MacOS/{name}" for name in ("yt-dlp", "ffmpeg", "ffprobe", "deno", "neodlp-pot")]
+        names = ["Frameworks/libmpv.dylib", "Resources/licenses/README.txt", "Resources/yt-dlp-plugins", "Resources/neodlp-pot.js"]
+        names += [f"MacOS/{name}" for name in ("yt-dlp", "ffmpeg", "ffprobe", "deno")]
     elif SYSTEM == "Windows":
         contents = program(kind).parent
-        names = ["libmpv-2.dll", "vulkan-1.dll", "licenses/README.txt", "yt-dlp-plugins", "neodlp-msghost.exe"]
-        names += [f"{name}.exe" for name in ("yt-dlp", "ffmpeg", "ffprobe", "aria2c", "deno", "neodlp-pot")]
+        names = ["libmpv-2.dll", "vulkan-1.dll", "licenses/README.txt", "yt-dlp-plugins", "neodlp-pot.js", "neodlp-msghost.exe"]
+        names += [f"{name}.exe" for name in ("yt-dlp", "ffmpeg", "ffprobe", "aria2c", "deno")]
     else:
         contents = Path("/")
-        names = [f"usr/bin/{name}" for name in ("yt-dlp", "deno", "neodlp-pot", "neodlp-msghost", "ffmpeg", "aria2c")]
-        names += ["usr/lib/NeoDLP/yt-dlp-plugins", "etc/xdg/autostart/neodlp-autostart.desktop"]
+        names = [f"usr/bin/{name}" for name in ("yt-dlp", "deno", "neodlp-msghost", "ffmpeg", "aria2c")]
+        names += ["usr/lib/NeoDLP/yt-dlp-plugins", "usr/lib/NeoDLP/neodlp-pot.js", "etc/xdg/autostart/neodlp-autostart.desktop"]
         names += ["usr/share/applications/NeoDLP.desktop", "usr/share/icons/hicolor/128x128/apps/neodlp.png"]
         libraries = run("ldd", "/usr/bin/neodlp", capture_output=True, text=True).stdout
         expect("not found" not in libraries, libraries)
@@ -302,7 +302,10 @@ def check_files(kind):
     missing = [name for name in names if not (contents / name).exists()]
     expect(not missing, f"Missing in {contents}: {missing}")
     folder = program(kind).parent
-    for name in ("yt-dlp", "ffmpeg", "ffprobe", "aria2c", "deno", "neodlp-pot"):
+    # 0.4.5 had this program.
+    old = folder / f"neodlp-pot{program(kind).suffix}"
+    expect(not old.exists(), f"{old} was left behind")
+    for name in ("yt-dlp", "ffmpeg", "ffprobe", "aria2c", "deno"):
         # On macOS it comes from Homebrew.
         if kind != "app" or name != "aria2c":
             run(folder / f"{name}{program(kind).suffix}", "-version" if name.startswith("ff") else "--version", stdout=subprocess.DEVNULL)
@@ -386,6 +389,15 @@ def merge(kind, tool, folder):
             shutil.move(moved, app)
 
 
+def token(kind, tool):
+    step("Make a PO token")
+    check = beside(program(kind), tool)
+    try:
+        run(check, "token")
+    finally:
+        check.unlink()
+
+
 def uninstall(kind):
     step("Uninstall")
     if kind == "nsis":
@@ -432,6 +444,7 @@ def main(kind, way, folder, tool=None):
     if tool:
         play(kind, tool, folder)
         merge(kind, tool, folder)
+        token(kind, tool)
     uninstall(kind)
     print(f"Upgrading with {kind} works ({way})")
 

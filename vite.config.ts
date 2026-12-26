@@ -48,6 +48,7 @@ export default defineConfig(async () => ({
 				"**/src-tauri/**",
 				"**/extension/**",
 				"**/website/**",
+				"**/pot-server/**",
 				"**/homebrew/**",
 				"**/flatpak/**",
 				"**/aur/**",

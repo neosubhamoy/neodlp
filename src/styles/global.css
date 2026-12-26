@@ -6,6 +6,7 @@
 /* the browser extension, website and packages are separate projects; keep their sources out of the app's class scan */
 @source not "../../extension";
 @source not "../../website";
+@source not "../../pot-server";
 @source not "../../homebrew";
 @source not "../../flatpak";
 @source not "../../aur";

@@ -104,21 +104,6 @@ modules:
         dest-filename: yt-dlp
         only-arches:
           - aarch64
-      # neodlp-pot stable binary sources
-      - type: file
-        url: https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-pot-linux-x86_64
-        sha256: e7c264a574fa2705b6e5dc62283a8a4e80130f27b9d7e9df44e6b09aa6151a87
-        dest: programs
-        dest-filename: neodlp-pot
-        only-arches:
-          - x86_64
-      - type: file
-        url: https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/v0.8.1/bgutil-pot-linux-aarch64
-        sha256: 4f4a1f681dba45e695e1c14d314517da180a1fd374afd09d634fd80ef6d0284b
-        dest: programs
-        dest-filename: neodlp-pot
-        only-arches:
-          - aarch64
       # deno stable binary archive sources
       - type: archive
         url: https://github.com/denoland/deno/releases/download/v2.9.9/deno-x86_64-unknown-linux-gnu.zip
@@ -145,7 +130,6 @@ modules:
       - install -Dm644 -t /app/share/metainfo/ com.neosubhamoy.neodlp.metainfo.xml
       - install -Dm644 -t /app/share/applications/ com.neosubhamoy.neodlp.desktop
       - install -Dm755 src-tauri/target/release/neodlp-app /app/bin/neodlp
-      - install -Dm755 -t /app/bin/ programs/neodlp-pot
       - install -Dm755 -t /app/bin/ programs/deno
       # Install icons
       - install -Dm644 src-tauri/icons/32x32.png /app/share/icons/hicolor/32x32/apps/com.neosubhamoy.neodlp.png
@@ -155,6 +139,8 @@ modules:
       # Copy resources
       - mkdir -p /app/lib/neodlp
       - cp -rf src-tauri/resources/plugins/yt-dlp-plugins /app/lib/neodlp
+      - install -Dm644 -t /app/lib/neodlp/ src-tauri/resources/pot/neodlp-pot.js
+      - install -Dm644 src-tauri/resources/pot/licenses.txt /app/lib/neodlp/neodlp-pot.licenses.txt
       - install -Dm755 programs/yt-dlp /app/lib/neodlp/yt-dlp
 
     post-install:

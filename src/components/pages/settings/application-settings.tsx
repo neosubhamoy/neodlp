@@ -2653,13 +2653,12 @@ function AppInfoSettings() {
 			licenseUrl: "https://github.com/aria2/aria2/blob/master/COPYING",
 		},
 		{
-			Key: "bgutil-pot-rs",
-			name: "BgUtils POT Provider (Rust)",
-			desc: "A high-performance YouTube POT (Proof-of-Origin Token) provider implemented in Rust",
-			url: "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs",
-			license: "GPLv3+",
-			licenseUrl:
-				"https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/blob/master/LICENSE",
+			key: "bgutils",
+			name: "BgUtils",
+			desc: "A JavaScript library for interfacing with BotGuard, which makes PO (Proof-of-Origin) tokens",
+			url: "https://github.com/LuanRT/BgUtils",
+			license: "MIT",
+			licenseUrl: "https://github.com/LuanRT/BgUtils/blob/main/LICENSE",
 		},
 	];
 	const langDepsList = [

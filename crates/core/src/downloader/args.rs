@@ -154,7 +154,7 @@ fn push_potoken(args: &mut Vec<String>, s: &DownloadSettings) {
     }
     let disable = if s.disable_innertube { ";disable_innertube=1" } else { "" };
     let value = format!(
-        "youtubepot-bgutilhttp:base_url=http://localhost:{}{disable}",
+        "youtubepot-bgutilhttp:base_url=http://127.0.0.1:{}{disable}",
         s.pot_server_port
     );
     push(args, &["--extractor-args", &value]);
@@ -723,12 +723,12 @@ mod tests {
         s.pot_server_port = 4416;
         assert!(has(
             &margs(&s, &meta()),
-            &["--extractor-args", "youtubepot-bgutilhttp:base_url=http://localhost:4416"]
+            &["--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"]
         ));
         s.disable_innertube = true;
         assert!(has(
             &margs(&s, &meta()),
-            &["--extractor-args", "youtubepot-bgutilhttp:base_url=http://localhost:4416;disable_innertube=1"]
+            &["--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416;disable_innertube=1"]
         ));
     }
 
@@ -1317,7 +1317,7 @@ mod tests {
         s.pot_server_port = 5000;
         assert!(has(
             &args(&s, &dl()),
-            &["--extractor-args", "youtubepot-bgutilhttp:base_url=http://localhost:5000"]
+            &["--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:5000"]
         ));
     }
 

@@ -27,9 +27,9 @@ pub const fn macos(arch: Arch) -> &'static str {
 /// The programs shipped with the app. On Linux, packages of the distribution provide the others.
 pub fn programs(os: Os) -> &'static [&'static str] {
     match os {
-        Os::Linux => &["yt-dlp", "deno", "neodlp-pot"],
-        Os::MacOs => &["yt-dlp", "ffmpeg", "ffprobe", "deno", "neodlp-pot"],
-        Os::Windows => &["yt-dlp", "ffmpeg", "ffprobe", "aria2c", "deno", "neodlp-pot"],
+        Os::Linux => &["yt-dlp", "deno"],
+        Os::MacOs => &["yt-dlp", "ffmpeg", "ffprobe", "deno"],
+        Os::Windows => &["yt-dlp", "ffmpeg", "ffprobe", "aria2c", "deno"],
     }
 }
 
@@ -47,7 +47,11 @@ pub fn app_version() -> Result<String, String> {
 fn resources(target: Target, staged: &Path) -> Vec<(PathBuf, &'static str)> {
     let files = assets().join("resources");
     let manifests = files.join("msghost-manifest");
-    let mut all = vec![(files.join("plugins/yt-dlp-plugins/"), "yt-dlp-plugins/")];
+    let mut all = vec![
+        (files.join("plugins/yt-dlp-plugins/"), "yt-dlp-plugins/"),
+        (files.join("pot/neodlp-pot.js"), "neodlp-pot.js"),
+        (files.join("pot/licenses.txt"), "neodlp-pot.licenses.txt"),
+    ];
     match target.os {
         Os::Linux => {}
         Os::MacOs => all.extend([
@@ -112,8 +116,7 @@ fn settings(target: Target, staged: &Path) -> Result<BundleSettings, String> {
         license_file: Some(root().join("LICENSE")),
         category: Some(AppCategory::Utility),
         deb: DebianSettings {
-            // OpenSSL is for `neodlp-pot`.
-            depends: list(&["ffmpeg", "aria2", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libegl1", "libssl3"]),
+            depends: list(&["ffmpeg", "aria2", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libegl1"]),
             // The video preview, and drawing with the graphics card.
             recommends: list(&["libmpv2 | libmpv1", "libvulkan1"]),
             provides: replaced.clone(),
@@ -130,7 +133,6 @@ fn settings(target: Target, staged: &Path) -> Result<BundleSettings, String> {
                 "libxkbcommon.so.0()(64bit)",
                 "libxkbcommon-x11.so.0()(64bit)",
                 "libEGL.so.1()(64bit)",
-                "libssl.so.3()(64bit)",
             ]),
             recommends: list(&["libmpv.so.2()(64bit)", "libvulkan.so.1()(64bit)"]),
             provides: replaced.clone(),
@@ -307,7 +309,9 @@ mod tests {
         );
         assert_eq!(settings.deb.files, settings.rpm.files);
         assert_eq!(settings.deb.conflicts.unwrap(), ["yt-dlp", "deno"]);
-        assert_eq!(settings.resources_map.unwrap().into_values().collect::<Vec<_>>(), ["yt-dlp-plugins/"]);
+        let mut resources: Vec<_> = settings.resources_map.unwrap().into_values().collect();
+        resources.sort();
+        assert_eq!(resources, ["neodlp-pot.js", "neodlp-pot.licenses.txt", "yt-dlp-plugins/"]);
     }
 
     #[test]
@@ -327,10 +331,18 @@ mod tests {
             let files = resources(target(name), Path::new("/staged"));
             files.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
         };
-        for file in ["neodlp-msghost.exe", "chrome.json", "firefox.json", "libmpv-2.dll", "yt-dlp-plugins/"] {
+        for file in
+            ["neodlp-msghost.exe", "chrome.json", "firefox.json", "libmpv-2.dll", "yt-dlp-plugins/", "neodlp-pot.js"]
+        {
             assert!(names("windows-x64").contains(&file), "{file}");
         }
-        for file in ["neodlp-msghost", "neodlp-msghost.json", "neodlp-msghost-moz.json", "neodlp-autostart.plist"] {
+        for file in [
+            "neodlp-msghost",
+            "neodlp-msghost.json",
+            "neodlp-msghost-moz.json",
+            "neodlp-autostart.plist",
+            "neodlp-pot.js",
+        ] {
             assert!(names("macos-arm64").contains(&file), "{file}");
         }
     }

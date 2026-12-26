@@ -3,7 +3,7 @@
 //! A clean quit stops them explicitly, but some exits never run our code: the Windows updater
 //! installer exits the process directly, and a crash or a killed app does too. Child processes
 //! outlive their parent, so the server would stay behind holding its port (and the installer can't
-//! replace a running `neodlp-pot.exe`).
+//! replace a running `deno.exe`).
 //!
 //! On Windows every bound process joins one job object that kills its members when the last handle
 //! to it closes. The only handle lives in this process, so the OS closes it however we end.

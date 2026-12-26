@@ -38,14 +38,15 @@
 			"binaries/ffmpeg",
 			"binaries/ffprobe",
 			"binaries/aria2c",
-			"binaries/deno",
-			"binaries/neodlp-pot"
+			"binaries/deno"
 		],
 		"resources": {
 			"target/aarch64-pc-windows-msvc/release/neodlp-msghost.exe": "neodlp-msghost.exe",
 			"resources/msghost-manifest/windows/chrome.json": "chrome.json",
 			"resources/msghost-manifest/windows/firefox.json": "firefox.json",
-			"resources/plugins/yt-dlp-plugins/": "yt-dlp-plugins/"
+			"resources/plugins/yt-dlp-plugins/": "yt-dlp-plugins/",
+			"resources/pot/neodlp-pot.js": "neodlp-pot.js",
+			"resources/pot/licenses.txt": "neodlp-pot.licenses.txt"
 		},
 		"windows": {
 			"wix": {

@@ -1,4 +1,4 @@
-//! The PO-token server (`neodlp-pot`): started on demand, supervised, stopped on request or quit.
+//! The PO-token server (`neodlp-pot.js`, made from `pot-server/` and run by Deno): started on demand, supervised, stopped on request or quit.
 //! Replaces `src/hooks/use-pot-server.ts`.
 
 use super::{ToolEvents, ToolRunner};
@@ -8,10 +8,33 @@ use crate::downloader::settings::DownloadSettings;
 use crate::sidecar::Program;
 use regex::Regex;
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 const SOURCE: &str = "NEODLP POT-SERVER";
+/// In the folder of the app's resources.
+pub const SCRIPT: &str = "neodlp-pot.js";
+
+/// The script runs code from YouTube, so it may use the network and nothing else, and takes even
+/// that from the worker that runs the code. Which addresses it needs isn't known: yt-dlp also uses
+/// the proxies of the system.
+fn arguments(script: &Path, port: u16) -> Vec<String> {
+    let mut arguments: Vec<String> = [
+        "run",
+        "--no-prompt",
+        "--no-config",
+        "--no-lock",
+        "--no-remote",
+        "--no-npm",
+        "--unstable-worker-options",
+        "--allow-net",
+    ]
+    .map(Into::into)
+    .into();
+    arguments.extend([script.to_string_lossy().into_owned(), "--port".into(), port.to_string()]);
+    arguments
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PotStatus {
@@ -33,6 +56,7 @@ pub fn clean_line(line: &str) -> String {
 struct Inner<R, E> {
     runner: R,
     events: E,
+    script: PathBuf,
     status: Mutex<PotStatus>,
     /// The port of the server that is starting or running; only meaningful while `status` says so.
     port: Mutex<u16>,
@@ -52,11 +76,13 @@ impl<R, E> Clone for PotServer<R, E> {
 }
 
 impl<R: ToolRunner, E: ToolEvents> PotServer<R, E> {
-    pub fn new(runner: R, events: E) -> Self {
+    /// `script` is where [`SCRIPT`] is.
+    pub fn new(runner: R, events: E, script: PathBuf) -> Self {
         Self {
             inner: Arc::new(Inner {
                 runner,
                 events,
+                script,
                 status: Mutex::new(PotStatus::default()),
                 port: Mutex::new(0),
             }),
@@ -83,8 +109,8 @@ impl<R: ToolRunner, E: ToolEvents> PotServer<R, E> {
         }
         inner.events.log(LogLevel::Info, SOURCE, &format!("Starting POT Server on port: {port}"));
 
-        let args = vec!["server".to_string(), "--port".into(), port.to_string()];
-        let spawned = match inner.runner.spawn_bound(&Program::Sidecar("neodlp-pot"), args) {
+        let args = arguments(&inner.script, port);
+        let spawned = match inner.runner.spawn_bound(&Program::Sidecar("deno"), args) {
             Ok(spawned) => spawned,
             Err(e) => {
                 let message = format!("Error starting POT Server: {e}");
@@ -213,7 +239,7 @@ mod tests {
     fn server() -> (PotServer<FakeToolRunner, FakeToolEvents>, FakeToolRunner, FakeToolEvents) {
         let runner = FakeToolRunner::default();
         let events = FakeToolEvents::default();
-        (PotServer::new(runner.clone(), events.clone()), runner, events)
+        (PotServer::new(runner.clone(), events.clone(), "/app/neodlp-pot.js".into()), runner, events)
     }
 
     async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
@@ -256,6 +282,17 @@ mod tests {
 
     // ---------- lifecycle ----------
 
+    /// YouTube's code must not get at files or programs.
+    #[test]
+    fn the_script_may_only_use_the_network() {
+        let arguments = arguments(Path::new("/my app/neodlp-pot.js"), 4416);
+        let allowed: Vec<_> = arguments.iter().filter(|a| a.starts_with("--allow") || a.starts_with("-A")).collect();
+        assert_eq!(allowed, ["--allow-net"]);
+        assert!(arguments.iter().any(|a| a == "--no-prompt"));
+        assert_eq!(arguments[0], "run");
+        assert!(arguments.ends_with(&["/my app/neodlp-pot.js".into(), "--port".into(), "4416".into()]));
+    }
+
     #[tokio::test]
     async fn starts_the_sidecar_with_the_port() {
         let (pot, runner, events) = server();
@@ -264,10 +301,7 @@ mod tests {
 
         assert_eq!(
             runner.spawned(),
-            [(
-                Program::Sidecar("neodlp-pot"),
-                vec!["server".to_string(), "--port".into(), "4416".into()]
-            )]
+            [(Program::Sidecar("deno"), arguments(Path::new("/app/neodlp-pot.js"), 4416))]
         );
         let pid = runner.pids()[0];
         assert_eq!(pot.status(), PotStatus { running: false, starting: false, pid: Some(pid) });
@@ -369,9 +403,9 @@ mod tests {
     #[tokio::test]
     async fn a_spawn_failure_is_reported_and_leaves_the_server_startable() {
         let (pot, runner, events) = server();
-        runner.push(Script::SpawnError("neodlp-pot not found"));
+        runner.push(Script::SpawnError("deno not found"));
         let err = pot.start(4416).unwrap_err();
-        assert!(err.contains("neodlp-pot not found"), "{err}");
+        assert!(err.contains("deno not found"), "{err}");
         assert_eq!(pot.status(), PotStatus::default());
         assert!(events.has_log(LogLevel::Error, "Error starting POT Server"));
 
@@ -416,7 +450,7 @@ mod tests {
         let (pot, runner, _) = server();
         runner.push(Script::Hold);
         pot.apply(&settings(true, 5555, false)).await.unwrap();
-        assert_eq!(runner.spawned()[0].1, vec!["server".to_string(), "--port".into(), "5555".into()]);
+        assert_eq!(port_arg(&runner.spawned()[0].1), "5555");
     }
 
     #[tokio::test]
@@ -496,9 +530,9 @@ mod tests {
     #[tokio::test]
     async fn apply_reports_a_spawn_failure() {
         let (pot, runner, _) = server();
-        runner.push(Script::SpawnError("neodlp-pot not found"));
+        runner.push(Script::SpawnError("deno not found"));
         let err = pot.apply(&settings(true, 4416, false)).await.unwrap_err();
-        assert!(err.contains("neodlp-pot not found"), "{err}");
+        assert!(err.contains("deno not found"), "{err}");
     }
 
     // ---------- quit ----------

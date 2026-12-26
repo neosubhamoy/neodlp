@@ -36,15 +36,16 @@
 			"binaries/yt-dlp",
 			"binaries/ffmpeg",
 			"binaries/ffprobe",
-			"binaries/deno",
-			"binaries/neodlp-pot"
+			"binaries/deno"
 		],
 		"resources": {
 			"target/x86_64-apple-darwin/release/neodlp-msghost": "neodlp-msghost",
 			"resources/msghost-manifest/macos/chrome.json": "neodlp-msghost.json",
 			"resources/msghost-manifest/macos/firefox.json": "neodlp-msghost-moz.json",
 			"resources/autostart/macos/autostart.plist": "neodlp-autostart.plist",
-			"resources/plugins/yt-dlp-plugins/": "yt-dlp-plugins/"
+			"resources/plugins/yt-dlp-plugins/": "yt-dlp-plugins/",
+			"resources/pot/neodlp-pot.js": "neodlp-pot.js",
+			"resources/pot/licenses.txt": "neodlp-pot.licenses.txt"
 		},
 		"macOS": {
 			"providerShortName": "neosubhamoy"

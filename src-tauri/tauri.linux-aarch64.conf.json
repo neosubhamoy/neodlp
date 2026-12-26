@@ -34,9 +34,11 @@
 			"icons/icon.icns",
 			"icons/icon.ico"
 		],
-		"externalBin": ["binaries/yt-dlp", "binaries/deno", "binaries/neodlp-pot"],
+		"externalBin": ["binaries/yt-dlp", "binaries/deno"],
 		"resources": {
-			"resources/plugins/yt-dlp-plugins/": "yt-dlp-plugins/"
+			"resources/plugins/yt-dlp-plugins/": "yt-dlp-plugins/",
+			"resources/pot/neodlp-pot.js": "neodlp-pot.js",
+			"resources/pot/licenses.txt": "neodlp-pot.licenses.txt"
 		},
 		"linux": {
 			"deb": {

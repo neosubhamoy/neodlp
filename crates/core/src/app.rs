@@ -13,7 +13,7 @@ use crate::settings::{self, DownloadSettings, Settings};
 use crate::sidecar::{mpv_libraries, Launcher};
 use crate::preview::{player::{Player, PreviewError}, source::Source, Previews};
 use crate::stored::Store;
-use crate::tools::pot::PotServer;
+use crate::tools::pot::{self, PotServer};
 use crate::tools::register::{copy_files, linux_files, linux_resource_dir, macos_files};
 use crate::tools::ytdlp::{Platform, UpdaterConfig, YtDlp};
 use crate::updater::{install::Next, Updater};
@@ -99,7 +99,11 @@ impl Core {
                 events.clone(),
                 programs.as_deref(),
             ),
-            pot: PotServer::new(runner.clone(), events.clone()),
+            pot: PotServer::new(
+                runner.clone(),
+                events.clone(),
+                linux_resource_dir(flatpak, &paths.resource_dir).join(pot::SCRIPT),
+            ),
             ytdlp: YtDlp::new(runner, events.clone(), updater),
             extension: Extension::new(events, !flatpak, paths.extension_config),
             repo,
@@ -251,7 +255,7 @@ mod tests {
     #[cfg(unix)]
     async fn run_pot_server(core: &Core, dir: &Path) {
         use std::os::unix::fs::PermissionsExt;
-        let server = dir.join("bin/neodlp-pot");
+        let server = dir.join("bin/deno");
         std::fs::create_dir(server.parent().unwrap()).unwrap();
         std::fs::write(&server, "#!/bin/sh\nexec sleep 30\n").unwrap();
         std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();

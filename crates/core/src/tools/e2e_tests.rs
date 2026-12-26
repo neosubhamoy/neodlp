@@ -3,7 +3,7 @@
 //!
 //!     cargo test --lib tools::e2e -- --ignored --nocapture
 
-use super::pot::{PotServer, PotStatus};
+use super::pot::{PotServer, PotStatus, SCRIPT};
 use super::ytdlp::{Platform, UpdaterConfig, YtDlp};
 use super::ToolEvents;
 use crate::downloader::manager::LogLevel;
@@ -11,6 +11,7 @@ use crate::downloader::runner::SidecarRunner;
 use crate::sidecar::testing::bundled;
 use crate::sidecar::{sidecar_path, Launcher};
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,7 +30,7 @@ impl ToolEvents for Recorder {
 /// A directory laid out like an installed app: sidecars without the platform suffix.
 fn sidecar_dir() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    for name in ["neodlp-pot", "yt-dlp"] {
+    for name in ["deno", "yt-dlp"] {
         let source = bundled(name);
         std::fs::copy(&source, sidecar_path(dir.path(), name))
             .unwrap_or_else(|e| panic!("{}: {e}; run `npm run download`", source.display()));
@@ -49,13 +50,8 @@ fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
-/// The server binds `[::]` (IPv6), which on Windows doesn't necessarily accept IPv4 connections,
-/// so try both loopback addresses (`localhost` resolves to either).
 fn listening(port: u16) -> bool {
-    let timeout = Duration::from_millis(300);
-    [SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port))]
-        .iter()
-        .any(|addr| TcpStream::connect_timeout(addr, timeout).is_ok())
+    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(300)).is_ok()
 }
 
 async fn eventually(what: &str, secs: u64, mut check: impl FnMut() -> bool) {
@@ -97,7 +93,8 @@ async fn runs_the_real_pot_server_and_reads_the_real_ytdlp_version() {
 
     // PO-token server: start, wait until it announces itself and listens, then stop
     let port = free_port();
-    let pot = PotServer::new(runner, events.clone());
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/resources/pot").join(SCRIPT);
+    let pot = PotServer::new(runner, events.clone(), script);
     // A failed assertion must not leave the server running (it would also hang the test runtime).
     let _stop_on_drop = StopOnDrop(pot.clone());
     pot.start(port).expect("start the POT server");

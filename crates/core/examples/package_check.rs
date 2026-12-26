@@ -3,17 +3,20 @@
 //!
 //! - `package_check play <url>` plays the start of a video with the mpv library of the package.
 //! - `package_check merge <url>` downloads a video and a sound that yt-dlp has to merge with FFmpeg.
+//! - `package_check token` lets the PO-token server make a token, for which it asks YouTube.
 //! - `package_check update <nsis|msi|app> <version>` installs the update that is offered to
 //!   `version`. Built with `NEODLP_TEST_MANIFEST` and `NEODLP_TEST_KEY`, see `updater/mod.rs`.
 
 use neodlp_core::app::{Core, CorePaths, open_database};
 use neodlp_core::downloader::manager::{Paths, StartParams};
+use neodlp_core::events::CoreEvent;
+use neodlp_core::paths::AppPaths;
 use neodlp_core::preview::Previews;
 use neodlp_core::preview::source::Source;
 use neodlp_core::sidecar::{Launcher, mpv_libraries};
 use neodlp_core::updater::Updater;
 use neodlp_core::updater::manifest::Package;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[tokio::main]
@@ -27,8 +30,11 @@ async fn main() -> Result<(), String> {
         ["merge", url] => tokio::time::timeout(Duration::from_secs(180), merge(url))
             .await
             .map_err(|_| "The download took too long")?,
+        ["token"] => tokio::time::timeout(Duration::from_secs(120), token())
+            .await
+            .map_err(|_| "The token took too long")?,
         ["update", package, version] => update(package, version).await,
-        _ => Err("Usage: package_check play <url> | merge <url> | update <nsis|msi|app> <version>".into()),
+        _ => Err("Usage: package_check play <url> | merge <url> | token | update <nsis|msi|app> <version>".into()),
     }
 }
 
@@ -65,19 +71,63 @@ async fn play(url: &str) -> Result<(), String> {
     result
 }
 
-async fn merge(url: &str) -> Result<(), String> {
-    let work = std::env::temp_dir().join(format!("neodlp-merge-check-{}", std::process::id()));
+/// The app's core as it is installed, but with its files in an empty folder.
+async fn core(name: &str) -> Result<(Core, PathBuf), String> {
+    let work = std::env::temp_dir().join(format!("neodlp-{name}-check-{}", std::process::id()));
     let folder = |name: &str| work.join(name);
     let pool = open_database(&folder("config")).await?;
     let launcher = Launcher::for_current_app(folder("data")).map_err(|e| e.to_string())?;
     let paths = CorePaths {
         config_dir: folder("config"),
-        resource_dir: folder("resources"),
+        resource_dir: AppPaths::current()?.resource_dir,
         home_dir: folder("home"),
         cache_dir: folder("cache"),
         extension_config: folder("config").join("msghost-config.json"),
     };
-    let (core, _events) = Core::new(paths, launcher, pool);
+    let (core, mut events) = Core::new(paths, launcher, pool);
+    tokio::spawn(async move {
+        while let Some(event) = events.recv().await {
+            if let CoreEvent::Log { message, .. } = event {
+                println!("{message}");
+            }
+        }
+    });
+    Ok((core, work))
+}
+
+async fn token() -> Result<(), String> {
+    let (core, work) = core("token").await?;
+    let free = std::net::TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr());
+    let port = free.map_err(|e| e.to_string())?.port();
+    core.pot.start(port)?;
+    while !core.pot.status().running {
+        if core.pot.status().pid.is_none() {
+            return Err("The token server ended by itself".into());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let mut result = Err(String::new());
+    // It needs answers from YouTube.
+    for _ in 0..3 {
+        let request = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/get_pot"))
+            .body(r#"{"content_binding":"dQw4w9WgXcQ"}"#);
+        let answer = async { request.send().await?.text().await }.await.map_err(|e| e.to_string())?;
+        if answer.contains("\"poToken\":\"") {
+            result = Ok(println!("Got a token"));
+            break;
+        }
+        result = Err(format!("There is no token: {answer}"));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+    core.shutdown().await;
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+async fn merge(url: &str) -> Result<(), String> {
+    let (core, work) = core("merge").await?;
+    let folder = |name: &str| work.join(name);
     core.downloads.set_paths(Paths {
         temp_dir: folder("temporary").to_string_lossy().into(),
         download_dir: folder("downloads").to_string_lossy().into(),

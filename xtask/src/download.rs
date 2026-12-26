@@ -10,7 +10,6 @@ use std::time::Duration;
 const YT_DLP: &str = "2026.12.18.232715";
 const DENO: &str = "2.9.9";
 const ARIA2: &str = "1.37.0";
-const POT: &str = "0.8.1";
 /// Needs macOS 12, see `bundle::macos`.
 const FFMPEG_MACOS_ARM: &str = "1795207104_9.1";
 /// LGPL builds, see `packaging/licenses`.
@@ -80,21 +79,6 @@ pub fn downloads(target: Target) -> Vec<Download> {
         url: github("denoland/deno", &format!("v{DENO}"), &format!("deno-{}.zip", target.triple())),
         sha256: Some(sha256),
         files: Files::Programs(vec!["deno"]),
-    });
-
-    let (file, sha256) = match (target.os, target.arch) {
-        (Linux, X64) => ("linux-x86_64", "e7c264a574fa2705b6e5dc62283a8a4e80130f27b9d7e9df44e6b09aa6151a87"),
-        (Linux, Arm64) => ("linux-aarch64", "4f4a1f681dba45e695e1c14d314517da180a1fd374afd09d634fd80ef6d0284b"),
-        (MacOs, X64) => ("macos-x86_64", "0391175fa938c7fabbb8b40a40bd43182ef75af97e1dd3fab56eb23b4ac3e113"),
-        (MacOs, Arm64) => ("macos-aarch64", "34b83baf0a557fecaa6d67a8177e53e169c2ccf987182883a4bae289a7176883"),
-        // There is none for ARM, which runs this one too.
-        (Windows, _) => ("windows-x86_64.exe", "25d6b05c79176aa792454c3d1727922ca47e56cf11cb1e866615d751819b14a0"),
-    };
-    all.push(Download {
-        name: "neodlp-pot",
-        url: github("jim60105/bgutil-ytdlp-pot-provider-rs", &format!("v{POT}"), &format!("bgutil-pot-{file}")),
-        sha256: Some(sha256),
-        files: Files::Program,
     });
 
     if target == (Target { os: MacOs, arch: Arm64 }) {

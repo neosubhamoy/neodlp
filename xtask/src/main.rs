@@ -124,6 +124,7 @@ fn dev(arguments: &[&str]) -> Result<(), String> {
             copy(&program, &output.join(format!("{name}{}", target.exe())))?;
         }
     }
+    copy(&target::assets().join("resources/pot/neodlp-pot.js"), &output.join("neodlp-pot.js"))?;
     // On macOS the app also looks for a library from Homebrew.
     if target.os == Os::Windows {
         for (download, library) in [("libmpv", "libmpv-2.dll"), ("vulkan", "vulkan-1.dll")] {
