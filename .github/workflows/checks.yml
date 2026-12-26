@@ -120,7 +120,7 @@ jobs:
 
       - name: 🧪 Test
         run: |
-          cargo xtask download linux-x64 deno
+          (cd .. && cargo xtask download linux-x64 deno)
           mkdir bin && cp ../src-tauri/binaries/deno-x86_64-unknown-linux-gnu bin/deno
           PATH="$PWD/bin:$PATH" npm test
 
