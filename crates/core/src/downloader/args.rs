@@ -6,7 +6,8 @@ use super::settings::DownloadSettings;
 
 #[derive(Debug, Clone, Default)]
 pub struct ArgsContext {
-    pub is_macos: bool,
+    /// The folder with FFmpeg and Deno, where yt-dlp doesn't find them by itself (macOS).
+    pub programs: Option<String>,
     pub temp_dir: String,
     pub download_dir: String,
 }
@@ -55,7 +56,6 @@ pub struct DownloadPlan {
 }
 
 const PROGRESS_TEMPLATE: &str = "status:%(progress.status)s,progress:%(progress._percent_str)s,speed:%(progress.speed)f,downloaded:%(progress.downloaded_bytes)d,total:%(progress.total_bytes)d,eta:%(progress.eta)d";
-const MACOS_APP_DIR: &str = "/Applications/NeoDLP.app/Contents/MacOS";
 /// The bundled yt-dlp is a PyInstaller build that ignores PYTHONUTF8 / PYTHONIOENCODING: on Windows
 /// it prints cp1252 and silently drops characters outside it. Only this flag makes its output UTF-8,
 /// which is what the app decodes (an old source of "invalid utf-8 sequence" errors).
@@ -71,10 +71,9 @@ fn push(args: &mut Vec<String>, items: &[&str]) {
     args.extend(items.iter().map(|s| s.to_string()));
 }
 
-fn push_macos(args: &mut Vec<String>, ctx: &ArgsContext) {
-    if ctx.is_macos {
-        let deno = format!("deno:{MACOS_APP_DIR}/deno");
-        push(args, &["--ffmpeg-location", MACOS_APP_DIR, "--js-runtimes", &deno]);
+fn push_programs(args: &mut Vec<String>, ctx: &ArgsContext) {
+    if let Some(folder) = &ctx.programs {
+        push(args, &["--ffmpeg-location", folder, "--js-runtimes", &format!("deno:{folder}/deno")]);
     }
 }
 
@@ -241,7 +240,7 @@ pub fn build_metadata_args(
     if s.strict_downloadablity_check {
         a.push(if format.is_none() { "--check-all-formats" } else { "--check-formats" }.into());
     }
-    push_macos(&mut a, ctx);
+    push_programs(&mut a, ctx);
 
     let resume = req.resume_state.as_ref();
     if let Some(cmd) = resolve_custom_command(s, req.download_config.as_ref(), resume) {
@@ -323,7 +322,7 @@ pub fn build_download_args(
             &s.max_retries.to_string(),
         ],
     );
-    push_macos(&mut a, ctx);
+    push_programs(&mut a, ctx);
 
     let template = &s.filename_template;
     let output = match (is_multiple, s.unique_filenames) {
@@ -546,7 +545,7 @@ mod tests {
 
     fn ctx() -> ArgsContext {
         ArgsContext {
-            is_macos: false,
+            programs: None,
             temp_dir: "/tmp/dl".into(),
             download_dir: "/home/me/NeoDLP".into(),
         }
@@ -667,15 +666,15 @@ mod tests {
     #[test]
     fn metadata_macos_flags() {
         let mut c = ctx();
-        c.is_macos = true;
+        c.programs = Some("/Users/me/My Apps/NeoDLP.app/Contents/MacOS".into());
         let a = build_metadata_args(&plain(), &meta(), &c);
         assert!(has(
             &a,
             &[
                 "--ffmpeg-location",
-                "/Applications/NeoDLP.app/Contents/MacOS",
+                "/Users/me/My Apps/NeoDLP.app/Contents/MacOS",
                 "--js-runtimes",
-                "deno:/Applications/NeoDLP.app/Contents/MacOS/deno"
+                "deno:/Users/me/My Apps/NeoDLP.app/Contents/MacOS/deno"
             ]
         ));
     }
@@ -828,9 +827,9 @@ mod tests {
     #[test]
     fn download_macos_flags() {
         let mut c = ctx();
-        c.is_macos = true;
+        c.programs = Some("/Users/me/My Apps/NeoDLP.app/Contents/MacOS".into());
         let a = build_download_args(&plain(), &dl(), &c).args;
-        assert!(has_flag(&a, "--js-runtimes"));
+        assert!(has(&a, &["--ffmpeg-location", "/Users/me/My Apps/NeoDLP.app/Contents/MacOS", "--js-runtimes"]));
     }
 
     // ---------- download: output templates ----------

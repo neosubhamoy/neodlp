@@ -121,7 +121,7 @@ struct Inner<R, E> {
     repo: Repo,
     runner: R,
     events: E,
-    is_macos: bool,
+    programs: Option<String>,
     paths: StdMutex<Paths>,
     /// Downloads that currently hold a slot (spawning or running).
     jobs: StdMutex<HashMap<String, Job>>,
@@ -204,7 +204,7 @@ struct Prepared {
 impl<R: Runner, E: Events> Inner<R, E> {
     fn args_context(&self) -> ArgsContext {
         let paths = self.paths.lock().unwrap().clone();
-        ArgsContext { is_macos: self.is_macos, temp_dir: paths.temp_dir, download_dir: paths.download_dir }
+        ArgsContext { programs: self.programs.clone(), temp_dir: paths.temp_dir, download_dir: paths.download_dir }
     }
 
     /// The UI reports the download folders after it starts; nothing may run before that, or
@@ -359,13 +359,14 @@ async fn fill_queue<R: Runner, E: Events>(inner: Arc<Inner<R, E>>) {
 }
 
 impl<R: Runner, E: Events> Manager<R, E> {
-    pub fn new(repo: Repo, runner: R, events: E, is_macos: bool) -> Self {
+    /// `programs`: see [`ArgsContext::programs`].
+    pub fn new(repo: Repo, runner: R, events: E, programs: Option<&Path>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 repo,
                 runner,
                 events,
-                is_macos,
+                programs: programs.map(|folder| folder.to_string_lossy().into_owned()),
                 paths: StdMutex::new(Paths::default()),
                 jobs: StdMutex::new(HashMap::new()),
                 queue_lock: Mutex::new(()),
@@ -1219,7 +1220,7 @@ mod tests {
         set_setting(&repo, "debug_mode", json!(true)).await;
         let runner = FakeRunner::default();
         let events = FakeEvents::default();
-        let manager = Manager::new(repo.clone(), runner.clone(), events.clone(), false);
+        let manager = Manager::new(repo.clone(), runner.clone(), events.clone(), None);
         Harness { manager, repo, runner, events }
     }
 

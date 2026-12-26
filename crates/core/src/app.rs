@@ -86,6 +86,8 @@ impl Core {
             data_dir: launcher.data_dir().to_path_buf(),
         };
         let previews = Previews::new(mpv_libraries(launcher.exe_dir()), paths.cache_dir.join("previews"));
+        // Next to the running app, which may be anywhere: also in Downloads or on the disk image.
+        let programs = cfg!(target_os = "macos").then(|| launcher.exe_dir().to_path_buf());
         let runner = SidecarRunner::new(launcher);
         let settings = settings::store(pool.clone());
         let kv = kv::store(pool.clone());
@@ -95,7 +97,7 @@ impl Core {
                 repo.clone(),
                 runner.clone(),
                 events.clone(),
-                cfg!(target_os = "macos"),
+                programs.as_deref(),
             ),
             pot: PotServer::new(runner.clone(), events.clone()),
             ytdlp: YtDlp::new(runner, events.clone(), updater),

@@ -115,7 +115,7 @@ async fn downloads_a_non_ascii_file_with_the_real_ytdlp() {
         set_setting(&repo, key, serde_json::json!(false)).await;
     }
     let events = Recorder::default();
-    let manager = Manager::new(repo.clone(), RealRunner(ytdlp), events.clone(), false);
+    let manager = Manager::new(repo.clone(), RealRunner(ytdlp), events.clone(), None);
     manager.set_paths(Paths {
         temp_dir: temp_dir.to_string_lossy().into(),
         download_dir: download_dir.to_string_lossy().into(),
