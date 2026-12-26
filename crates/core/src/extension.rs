@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, Mutex};
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::{header::ORIGIN, StatusCode};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
@@ -44,12 +46,23 @@ impl WsHost for Host {
     }
 }
 
+/// Browsers let every website connect to this computer, but name it in `Origin`. The
+/// native-messaging host, the only program meant to connect, doesn't send that header.
+#[allow(clippy::result_large_err)] // tungstenite's signature
+fn refuse_web_pages(request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+    let Some(origin) = request.headers().get(ORIGIN) else { return Ok(response) };
+    log::warn!("Refused a web page's connection to the extension server: {origin:?}");
+    let mut refusal = ErrorResponse::new(None);
+    *refusal.status_mut() = StatusCode::FORBIDDEN;
+    Err(refusal)
+}
+
 async fn serve(stream: TcpStream, id: u64, events: EventSender, link: Arc<Mutex<Link>>) {
     // Anything that isn't a WebSocket handshake (e.g. a port probe) is just dropped.
-    let stream = match tokio_tungstenite::accept_async(stream).await {
+    let stream = match tokio_tungstenite::accept_hdr_async(stream, refuse_web_pages).await {
         Ok(stream) => stream,
         Err(e) => {
-            log::warn!("Rejected a non-WebSocket connection to the extension server: {e}");
+            log::warn!("Rejected a connection to the extension server: {e}");
             return;
         }
     };
@@ -336,6 +349,33 @@ mod tests {
         let mut client = connect(f.port).await;
         client.send(Message::text("{}")).await.unwrap();
         f.next_request().await;
+    }
+
+    /// Any website may open a connection to this computer. Browsers always name the page in
+    /// `Origin`, which the native-messaging host never sends.
+    #[tokio::test]
+    async fn web_pages_are_refused_and_do_not_disturb_the_extension() {
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
+        let mut f = fixture(true, true);
+        f.extension.apply().await;
+        let mut client = connect(f.port).await;
+        client.send(Message::text(r#"{"from":"host"}"#)).await.unwrap();
+        f.next_request().await;
+
+        for origin in ["https://evil.example", "http://localhost:3000", "null", ""] {
+            let mut request = format!("ws://127.0.0.1:{}", f.port).into_client_request().unwrap();
+            request.headers_mut().insert("Origin", origin.parse().unwrap());
+            let stream = TcpStream::connect(("127.0.0.1", f.port)).await.unwrap();
+            match client_async(request, stream).await {
+                Err(Error::Http(response)) => assert_eq!(response.status(), 403, "{origin}"),
+                other => panic!("{origin:?} wasn't refused: {other:?}"),
+            }
+        }
+
+        f.extension.respond("answer".into()).await.unwrap();
+        assert_eq!(read(&mut client).await, "answer");
+        f.extension.send("pushed".into()).await.unwrap();
+        assert_eq!(read(&mut client).await, "pushed");
     }
 
     #[tokio::test]
