@@ -144,14 +144,29 @@ def installed_versions(kind):
     return [line.split()[0] for line in lines if line.endswith("installed")]
 
 
+def spare_the_runner():
+    """Windows Installer ends the programs that have our files open. On GitHub's machines that can be
+    the one that runs this job (`provjobd.exe`), and then the job hangs without a log."""
+    import winreg
+    policies = r"SOFTWARE\Policies\Microsoft\Windows\Installer"
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, policies, 0, winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as key:
+        winreg.SetValueEx(key, "DisableAutomaticApplicationShutdown", 0, winreg.REG_DWORD, 1)
+
+
+def msiexec(*arguments):
+    command = ["msiexec", *map(str, arguments), "/qn", "/norestart"]
+    print("$", *command, flush=True)
+    code = subprocess.run(command, timeout=600).returncode
+    # 3010: done, but wants a restart, for example to delete a file that was open.
+    expect(code in (0, 3010), f"msiexec ended with {code}")
+
+
 def install(kind, package):
     step(f"Install {package.name}")
     if kind == "nsis":
         run(package, "/S")
     elif kind == "msi":
-        # 3010: installed, wants a restart.
-        code = subprocess.run(["msiexec", "/i", str(package), "/qn", "/norestart"], timeout=600).returncode
-        expect(code in (0, 3010), f"msiexec ended with {code}")
+        msiexec("/i", package)
     elif kind == "app":
         shutil.rmtree("/Applications/NeoDLP.app", ignore_errors=True)
         with tarfile.open(package) as archive:
@@ -403,7 +418,7 @@ def uninstall(kind):
     if kind == "nsis":
         run(windows_entries()[0][2].strip('"'), "/S")
     elif kind == "msi":
-        run("msiexec", "/x", windows_entries()[0][3], "/qn", "/norestart")
+        msiexec("/x", windows_entries()[0][3])
     elif kind == "app":
         shutil.rmtree("/Applications/NeoDLP.app")
     else:
@@ -431,6 +446,8 @@ def main(kind, way, folder, tool=None):
         download(f"https://github.com/neosubhamoy/neodlp/releases/download/v{OLD}/{old.name}", old)
 
     serve(folder)
+    if kind == "msi":
+        spare_the_runner()
     install(kind, old)
     expect(installed_versions(kind) == [OLD], f"Installed: {installed_versions(kind)}")
     add_data(program(kind))
