@@ -2,14 +2,18 @@
 //! the installed app:
 //!
 //! - `package_check play <url>` plays the start of a video with the mpv library of the package.
+//! - `package_check merge <url>` downloads a video and a sound that yt-dlp has to merge with FFmpeg.
 //! - `package_check update <nsis|msi|app> <version>` installs the update that is offered to
 //!   `version`. Built with `NEODLP_TEST_MANIFEST` and `NEODLP_TEST_KEY`, see `updater/mod.rs`.
 
+use neodlp_core::app::{Core, CorePaths, open_database};
+use neodlp_core::downloader::manager::{Paths, StartParams};
 use neodlp_core::preview::Previews;
 use neodlp_core::preview::source::Source;
-use neodlp_core::sidecar::mpv_libraries;
+use neodlp_core::sidecar::{Launcher, mpv_libraries};
 use neodlp_core::updater::Updater;
 use neodlp_core::updater::manifest::Package;
+use std::path::Path;
 use std::time::Duration;
 
 #[tokio::main]
@@ -20,8 +24,11 @@ async fn main() -> Result<(), String> {
         ["play", url] => tokio::time::timeout(Duration::from_secs(60), play(url))
             .await
             .map_err(|_| "The video took too long")?,
+        ["merge", url] => tokio::time::timeout(Duration::from_secs(180), merge(url))
+            .await
+            .map_err(|_| "The download took too long")?,
         ["update", package, version] => update(package, version).await,
-        _ => Err("Usage: package_check play <url> | update <nsis|msi|app> <version>".into()),
+        _ => Err("Usage: package_check play <url> | merge <url> | update <nsis|msi|app> <version>".into()),
     }
 }
 
@@ -55,6 +62,47 @@ async fn play(url: &str) -> Result<(), String> {
     drop(player);
     previews.close();
     tokio::time::sleep(Duration::from_millis(150)).await;
+    result
+}
+
+async fn merge(url: &str) -> Result<(), String> {
+    let work = std::env::temp_dir().join(format!("neodlp-merge-check-{}", std::process::id()));
+    let folder = |name: &str| work.join(name);
+    let pool = open_database(&folder("config")).await?;
+    let launcher = Launcher::for_current_app(folder("data")).map_err(|e| e.to_string())?;
+    let paths = CorePaths {
+        config_dir: folder("config"),
+        resource_dir: folder("resources"),
+        home_dir: folder("home"),
+        cache_dir: folder("cache"),
+        extension_config: folder("config").join("msghost-config.json"),
+    };
+    let (core, _events) = Core::new(paths, launcher, pool);
+    core.downloads.set_paths(Paths {
+        temp_dir: folder("temporary").to_string_lossy().into(),
+        download_dir: folder("downloads").to_string_lossy().into(),
+    });
+    let start = StartParams {
+        url: url.into(),
+        selected_format: "bestvideo+bestaudio".into(),
+        ..Default::default()
+    };
+    let id = core.downloads.start_download(start).await?;
+    let result = loop {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let state = core.repo.fetch_by_id(&id).await.map_err(|e| e.to_string())?;
+        let download = state.ok_or("The download is gone")?.record;
+        match download.download_status.as_str() {
+            "completed" => match download.filepath {
+                Some(path) if Path::new(&path).is_file() => break Ok(println!("Merged into {path}")),
+                path => break Err(format!("The download is completed, but {path:?} doesn't exist")),
+            },
+            "errored" => break Err(format!("The download failed: {:?}", download.error_message)),
+            _ => {}
+        }
+    };
+    core.shutdown().await;
+    let _ = std::fs::remove_dir_all(&work);
     result
 }
 

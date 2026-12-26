@@ -1,12 +1,15 @@
 //! The list of a release's packages that the updater reads.
 
+use crate::bundle::macos;
+use crate::target::Arch;
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::Path;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 /// The lowest version of each system that can run the app. Computers below stay on what they have.
-const REQUIREMENTS: [(&str, &str); 2] = [("windows", "10.0.17763"), ("darwin", crate::bundle::MACOS)];
+const REQUIREMENTS: [(&str, &str); 3] =
+    [("windows", "10.0.17763"), ("darwin", macos(Arch::X64)), ("darwin-aarch64", macos(Arch::Arm64))];
 
 /// The names a package has in the manifest. The general one is for versions of the app that ask
 /// without the kind of their package.
@@ -123,7 +126,8 @@ mod tests {
         assert_eq!(file["url"], "https://x.example/v1.0.0/NeoDLP_1.0.0_arm64_en-US.msi");
         assert_eq!(file["signature"], "signature of NeoDLP_1.0.0_arm64_en-US.msi");
         assert_eq!(platforms["windows-x86_64"], platforms["windows-x86_64-nsis"]);
-        assert_eq!(manifest["requirements"]["darwin"], crate::bundle::MACOS);
+        assert_eq!(manifest["requirements"]["darwin"], "11.0");
+        assert_eq!(manifest["requirements"]["darwin-aarch64"], "12.0");
     }
 
     #[test]

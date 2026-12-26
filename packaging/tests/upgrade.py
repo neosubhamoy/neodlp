@@ -354,6 +354,37 @@ def play(kind, tool, folder):
         check.unlink()
 
 
+def merge(kind, tool, folder):
+    """yt-dlp needs FFmpeg for this, and completes a download without merging it if FFmpeg is missing."""
+    step("Merge a video and its sound")
+    exe = program(kind)
+    video = ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=4"]
+    sound = ["-f", "lavfi", "-i", "sine=duration=4", "-c:a", "aac"]
+    (folder / "dash").mkdir(exist_ok=True)
+    clip = folder / "dash/merge.mpd"
+    run(exe.parent / f"ffmpeg{exe.suffix}", "-y", "-loglevel", "error", *video, *sound, "-pix_fmt", "yuv420p", "-f", "dash", clip)
+    url = f"http://127.0.0.1:{PORT}/dash/{clip.name}"
+
+    def check(exe):
+        copy = beside(exe, tool)
+        try:
+            run(copy, "merge", url)
+        finally:
+            copy.unlink()
+
+    check(exe)
+    if kind == "app":
+        # On a Mac the app may be started from any folder.
+        app = Path("/Applications/NeoDLP.app")
+        moved = TEMP / "Other Folder/NeoDLP.app"
+        moved.parent.mkdir(exist_ok=True)
+        shutil.move(app, moved)
+        try:
+            check(moved / "Contents/MacOS/neodlp")
+        finally:
+            shutil.move(moved, app)
+
+
 def uninstall(kind):
     step("Uninstall")
     if kind == "nsis":
@@ -399,6 +430,7 @@ def main(kind, way, folder, tool=None):
     check_app(kind)
     if tool:
         play(kind, tool, folder)
+        merge(kind, tool, folder)
     uninstall(kind)
     print(f"Upgrading with {kind} works ({way})")
 

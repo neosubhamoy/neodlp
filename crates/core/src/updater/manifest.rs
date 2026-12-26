@@ -70,7 +70,7 @@ pub struct File {
 }
 
 /// The format of Tauri's updater, with `requirements` added: the lowest version of each system,
-/// such as `{"darwin": "12.0"}`.
+/// such as `{"darwin": "11.0", "darwin-aarch64": "12.0"}`. The one for a processor counts first.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
     #[serde(deserialize_with = "version")]
@@ -94,7 +94,8 @@ impl Manifest {
     /// Whether the system is new enough. If in doubt it isn't: an app that no longer starts can't
     /// update itself out of it.
     pub fn suits(&self, target: &Target) -> bool {
-        let Some(lowest) = self.requirements.get(target.os) else {
+        let specific = self.requirements.get(&format!("{}-{}", target.os, target.arch));
+        let Some(lowest) = specific.or_else(|| self.requirements.get(target.os)) else {
             return true;
         };
         let actual = target.os_version.as_deref().and_then(numbers);
@@ -189,6 +190,16 @@ mod tests {
         assert!(!suits("darwin", "11.7.10"));
         assert!(suits("linux", "1"), "nothing is said about it");
         assert!(manifest.suits(&Target { os_version: None, ..target("linux", None) }));
+    }
+
+    #[test]
+    fn a_processor_can_need_a_newer_system() {
+        let manifest = manifest(json!({"requirements": {"darwin": "11.0", "darwin-aarch64": "12.0"}}));
+        let suits = |arch, version: &str| {
+            manifest.suits(&Target { arch, os_version: Some(version.into()), ..target("darwin", None) })
+        };
+        assert!(suits("x86_64", "11.7.10") && !suits("x86_64", "10.15.7"));
+        assert!(suits("aarch64", "12.0") && !suits("aarch64", "11.7.10"));
     }
 
     /// A typo must not offer an update to computers that can't run it.

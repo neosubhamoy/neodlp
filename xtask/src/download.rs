@@ -11,6 +11,8 @@ const YT_DLP: &str = "2026.12.18.232715";
 const DENO: &str = "2.9.9";
 const ARIA2: &str = "1.37.0";
 const POT: &str = "0.8.1";
+/// Needs macOS 12, see `bundle::macos`.
+const FFMPEG_MACOS_ARM: &str = "1795207104_9.1";
 /// LGPL builds, see `packaging/licenses`.
 const MPV_MACOS: &str = "v0.7.3";
 /// A copy from zhongfly/mpv-winbuild, which deletes its releases after a month.
@@ -95,8 +97,20 @@ pub fn downloads(target: Target) -> Vec<Download> {
         files: Files::Program,
     });
 
-    // Always the newest build.
-    if target.os == MacOs {
+    if target == (Target { os: MacOs, arch: Arm64 }) {
+        for (name, sha256) in [
+            ("ffmpeg", "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1"),
+            ("ffprobe", "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd"),
+        ] {
+            all.push(Download {
+                name,
+                url: format!("https://ffmpeg.martin-riedl.de/download/macos/arm64/{FFMPEG_MACOS_ARM}/{name}.zip"),
+                sha256: Some(sha256),
+                files: Files::Programs(vec![name]),
+            });
+        }
+    } else if target.os == MacOs {
+        // Always the newest build. It is only for Intel, whatever its name says.
         for name in ["ffmpeg", "ffprobe"] {
             all.push(Download {
                 name,
@@ -108,6 +122,7 @@ pub fn downloads(target: Target) -> Vec<Download> {
             });
         }
     } else {
+        // Always the newest build.
         let file = match (target.os, target.arch) {
             (Windows, X64) => "win64-gpl.zip",
             (Windows, Arm64) => "winarm64-gpl.zip",
@@ -246,7 +261,10 @@ fn fetch(download: &Download, target: Target) -> Result<(), String> {
     }
     let program = |name: &str| binaries().join(format!("{name}-{}{}", target.triple(), target.exe()));
     match &download.files {
-        Files::Program => save(&program(download.name), &bytes),
+        Files::Program => {
+            check_processor(download.name, &bytes, target)?;
+            save(&program(download.name), &bytes)
+        }
         Files::Programs(names) => {
             let files: Vec<_> = names.iter().map(|name| format!("{name}{}", target.exe())).collect();
             let found = extract(&download.url, &bytes, |file| files.iter().any(|wanted| wanted == name_of(file)))?;
@@ -255,6 +273,7 @@ fn fetch(download: &Download, target: Target) -> Result<(), String> {
                     .iter()
                     .find(|(found, _)| found == file)
                     .ok_or_else(|| format!("{file} is not in the archive"))?;
+                check_processor(name, content, target)?;
                 save(&program(name), content)?;
             }
             Ok(())
@@ -264,6 +283,7 @@ fn fetch(download: &Download, target: Target) -> Result<(), String> {
             if found.is_empty() {
                 return Err(format!("There is no {ending} in the archive"));
             }
+            found.iter().try_for_each(|(name, content)| check_processor(name, content, target))?;
             let dir = libraries(target, download.name);
             // Leaves nothing of another version behind.
             let _ = fs::remove_dir_all(&dir);
@@ -271,6 +291,27 @@ fn fetch(download: &Download, target: Target) -> Result<(), String> {
             found.iter().try_for_each(|(name, content)| save(&dir.join(name), content))
         }
     }
+}
+
+/// Refuses what a Mac could only run with Rosetta, which many don't have: yt-dlp doesn't merge
+/// anything if FFmpeg can't start, and doesn't call that an error.
+fn check_processor(name: &str, content: &[u8], target: Target) -> Result<(), String> {
+    let wanted: u32 = match target {
+        Target { os: Os::MacOs, arch: Arch::X64 } => 0x0100_0007,
+        Target { os: Os::MacOs, arch: Arch::Arm64 } => 0x0100_000c,
+        _ => return Ok(()),
+    };
+    let word = |at: usize| content.get(at..at + 4).map(|bytes| <[u8; 4]>::try_from(bytes).unwrap());
+    let processors: Vec<_> = match word(0) {
+        Some([0xcf, 0xfa, 0xed, 0xfe]) => word(4).map(u32::from_le_bytes).into_iter().collect(),
+        // Several programs in one, with a list of 20 bytes for each.
+        Some([0xca, 0xfe, 0xba, 0xbe]) => {
+            let count = word(4).map_or(0, u32::from_be_bytes).min(16) as usize;
+            (0..count).filter_map(|index| word(8 + 20 * index)).map(u32::from_be_bytes).collect()
+        }
+        _ => return Err(format!("{name} is not a program for macOS")),
+    };
+    if processors.contains(&wanted) { Ok(()) } else { Err(format!("{name} is not made for {}", target.name())) }
 }
 
 fn get(url: &str) -> Result<Vec<u8>, String> {
@@ -389,6 +430,31 @@ mod tests {
             let library = all.iter().any(|download| matches!(download.files, Files::Libraries(_)));
             assert_eq!(library, target.os != Os::Linux);
         }
+    }
+
+    #[test]
+    fn mac_programs_have_to_be_made_for_the_processor() {
+        const INTEL: [u8; 4] = [7, 0, 0, 1];
+        const ARM: [u8; 4] = [12, 0, 0, 1];
+        let single = |processor: [u8; 4]| [&[0xcf, 0xfa, 0xed, 0xfe], &processor[..], &[0; 24]].concat();
+        let universal = [
+            &[0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2][..],
+            &[&[1, 0, 0, 7][..], &[0; 16]].concat(),
+            &[&[1, 0, 0, 12][..], &[0; 16]].concat(),
+        ]
+        .concat();
+        let check = |content: &[u8], name| check_processor("ffmpeg", content, Target::parse(name).unwrap());
+        assert_eq!(check(&single(INTEL), "macos-arm64").unwrap_err(), "ffmpeg is not made for macos-arm64");
+        assert!(check(&single(ARM), "macos-x64").is_err());
+        for name in ["macos-x64", "macos-arm64"] {
+            assert_eq!(check(&universal, name), Ok(()));
+            assert!(check(b"<html>", name).is_err());
+            assert!(check(b"", name).is_err());
+        }
+        assert_eq!(check(&single(INTEL), "macos-x64"), Ok(()));
+        assert_eq!(check(&single(ARM), "macos-arm64"), Ok(()));
+        // Windows on ARM runs programs for Intel by itself.
+        assert_eq!(check(b"MZ", "windows-arm64"), Ok(()));
     }
 
     #[test]
