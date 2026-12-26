@@ -362,7 +362,8 @@ def merge(kind, tool, folder):
     sound = ["-f", "lavfi", "-i", "sine=duration=4", "-c:a", "aac"]
     (folder / "dash").mkdir(exist_ok=True)
     clip = folder / "dash/merge.mpd"
-    run(exe.parent / f"ffmpeg{exe.suffix}", "-y", "-loglevel", "error", *video, *sound, "-pix_fmt", "yuv420p", "-f", "dash", clip)
+    # On Windows FFmpeg only finds the folder for the clip's pieces if it is the current one.
+    run(exe.parent / f"ffmpeg{exe.suffix}", "-y", "-loglevel", "error", *video, *sound, "-pix_fmt", "yuv420p", "-f", "dash", clip.name, cwd=clip.parent)
     url = f"http://127.0.0.1:{PORT}/dash/{clip.name}"
 
     def check(exe):
