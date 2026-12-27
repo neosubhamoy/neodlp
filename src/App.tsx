@@ -14,6 +14,7 @@ import {
 	useSettingsPageStatesStore,
 } from "@/services/store";
 import { isObjEmpty } from "@/lib/utils";
+import { tempDownloadPath } from "@/lib/download-paths";
 import {
 	useFetchAllDownloadStates,
 	useFetchAllkVPairs,
@@ -253,7 +254,6 @@ export default function App({ children }: { children: React.ReactNode }) {
 			try {
 				const currentArch = arch();
 				const currentExeExtension = exeExtension();
-				const isFlatpak = await invoke<boolean>("is_flatpak");
 				const downloadDirPath = await downloadDir();
 				const tempDirPath = await tempDir();
 				const resourceDirPath = await resourceDir();
@@ -263,9 +263,12 @@ export default function App({ children }: { children: React.ReactNode }) {
 					"binaries",
 					`ffmpeg-${currentArch}${currentExeExtension ? "." + currentExeExtension : ""}`,
 				);
-				const tempDownloadDirPath = isFlatpak
-					? await join(downloadDirPath, config.appName, ".tempdownloads")
-					: await join(tempDirPath, config.appPkgName, "downloads");
+				const tempDownloadDirPath = await join(
+					...tempDownloadPath(platform(), {
+						download: downloadDirPath,
+						temp: tempDirPath,
+					}),
+				);
 				const appDownloadDirPath = await join(downloadDirPath, config.appName);
 
 				// !! Temp download dir won't be present initially, it will be autometically created by yt-dlp on the first download

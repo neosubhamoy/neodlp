@@ -7,6 +7,7 @@
 //! * `app://log`           – `{level, source, message}` with level `info|warning|error|progress`;
 //!   shared by the downloader and the helper tools
 
+use super::files::{move_partial, old_partial_dir};
 use super::manager::{
     Events, LogLevel, Manager, MetadataParams, Paths, ProgressEvent, StartParams,
 };
@@ -16,6 +17,7 @@ use crate::sidecar::Launcher;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
+use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, State};
 
 pub const STATE_EVENT: &str = "download://state";
@@ -125,6 +127,20 @@ pub async fn list_download_states(manager: State<'_, AppManager>) -> Result<Vec<
 // Async on purpose: it starts background work, which needs the async runtime.
 #[tauri::command]
 pub async fn set_download_paths(manager: State<'_, AppManager>, temp_dir: String, download_dir: String) -> Result<(), String> {
+    // The UI may call this twice in a row at startup. Files must not be moved by both, and nothing may
+    // start before they are where yt-dlp looks for them.
+    static ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = ORDER.lock().await;
+    if cfg!(target_os = "linux") {
+        let new = PathBuf::from(&temp_dir);
+        let moving = move || move_partial(&old_partial_dir(), &new);
+        match tauri::async_runtime::spawn_blocking(moving).await {
+            Ok(Ok(0)) => {}
+            Ok(Ok(count)) => log::info!("Moved {count} unfinished file(s) out of the temporary folder"),
+            Ok(Err(e)) => log::warn!("Could not move all unfinished downloads: {e}"),
+            Err(e) => log::warn!("Could not move unfinished downloads: {e}"),
+        }
+    }
     manager.set_paths(Paths { temp_dir, download_dir });
     Ok(())
 }
