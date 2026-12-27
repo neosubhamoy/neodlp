@@ -2,10 +2,11 @@ cask "neodlp" do
   arch arm: "aarch64", intel: "x64"
 
   version "0.4.6"
-  sha256 arm:   "fb882b262dbc539c4c1f5b31c58c6c2749793d646b033fe4f13fed4aeb206f59",
-         intel: "17fb2992f7c11c745282fe4ea7ee1ad858fd1954647c69bfd3c86881ae544c4b"
+  sha256 arm:   "9de3469a80f0abdd52d69952a0ab55246b665b91ecbbc25280ed63f1d597130f",
+         intel: "3ded5313ecd1cd2ce9d469b95735f73783fe9e0f1938f304948cfd73b94d0cbc"
 
-  url "https://github.com/neosubhamoy/neodlp/releases/download/v#{version}/NeoDLP_#{version}_#{arch}.dmg"
+  # Not the DMG: Homebrew can't open it on macOS 27.2
+  url "https://github.com/neosubhamoy/neodlp/releases/download/v#{version}/NeoDLP_#{arch}.app.tar.gz"
   name "NeoDLP"
   desc "Modern video/audio downloader based on yt-dlp with browser integration"
   homepage "https://neodlp.neosubhamoy.com/"
