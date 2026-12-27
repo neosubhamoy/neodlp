@@ -1,8 +1,10 @@
 import { config } from "@/config";
 import { check as checkAppUpdate, Update } from "@tauri-apps/plugin-updater";
+import { arch, platform, version } from "@tauri-apps/plugin-os";
 import { relaunch as relaunchApp } from "@tauri-apps/plugin-process";
 import { useSettingsPageStatesStore } from "@/services/store";
 import { useLogger } from "@/hooks/use-logger";
+import { suitsSystem } from "@/lib/app-update";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import usePotServer from "@/hooks/use-pot-server";
 
@@ -33,7 +35,17 @@ export default function useAppUpdater() {
 		setIsCheckingAppUpdate(true);
 		try {
 			const update = await checkAppUpdate();
-			if (update) {
+			const system = {
+				platform: platform(),
+				arch: arch(),
+				version: version(),
+			};
+			if (update && !suitsSystem(update.rawJson, system)) {
+				LOG.info(
+					"NEODLP",
+					`App update v${update.version} needs a newer version of the operating system than ${system.version}`,
+				);
+			} else if (update) {
 				setAppUpdate(update);
 				console.log(`app update available v${update.version}`);
 				LOG.info("NEODLP", `App update available v${update.version}`);
