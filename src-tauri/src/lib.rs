@@ -33,7 +33,6 @@ use tokio::{
     net::TcpStream,
     sync::{oneshot, Mutex},
 };
-use tokio_tungstenite::accept_async;
 use websocket::{WsHost, WsServer, WsStatus, WEBSOCKET_STATE_EVENT};
 use log::{info, error};
 
@@ -535,10 +534,10 @@ pub async fn run() {
 
 async fn handle_connection(stream: TcpStream, app_handle: tauri::AppHandle) {
     // Anything that isn't a WebSocket handshake (e.g. a port probe) is just dropped.
-    let ws_stream = match accept_async(stream).await {
+    let ws_stream = match websocket::accept(stream).await {
         Ok(ws) => ws,
         Err(e) => {
-            log::warn!("Rejected a non-WebSocket connection to the extension server: {}", e);
+            log::warn!("Rejected a connection to the extension server: {}", e);
             return;
         }
     };

@@ -12,6 +12,28 @@ use tokio::{
     task::{JoinHandle, JoinSet},
     time::sleep,
 };
+use tokio_tungstenite::tungstenite::{
+    handshake::server::{ErrorResponse, Request, Response},
+    http::{header::ORIGIN, StatusCode},
+    Error,
+};
+use tokio_tungstenite::WebSocketStream;
+
+/// Turns a new connection into a WebSocket, unless it comes from a web page.
+pub async fn accept(stream: TcpStream) -> Result<WebSocketStream<TcpStream>, Error> {
+    tokio_tungstenite::accept_hdr_async(stream, refuse_web_pages).await
+}
+
+/// Browsers let every website connect to this computer, but name it in `Origin`. The
+/// native-messaging host, the only program meant to connect, doesn't send that header.
+#[allow(clippy::result_large_err)] // tungstenite's signature
+fn refuse_web_pages(request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+    let Some(origin) = request.headers().get(ORIGIN) else { return Ok(response) };
+    log::warn!("Refused a web page's connection to the extension server: {origin:?}");
+    let mut refusal = ErrorResponse::new(None);
+    *refusal.status_mut() = StatusCode::FORBIDDEN;
+    Err(refusal)
+}
 
 pub const WEBSOCKET_STATE_EVENT: &str = "websocket://state";
 
@@ -207,6 +229,30 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex as StdMutex;
+
+    /// Any website may open a connection to this computer. Browsers always name the page in
+    /// `Origin`, which the native-messaging host never sends.
+    #[tokio::test]
+    async fn web_pages_are_refused() {
+        use tokio_tungstenite::{client_async, tungstenite::client::IntoClientRequest};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        for origin in [None, Some("https://evil.example"), Some("http://localhost:3000"), Some("null"), Some("")] {
+            let mut request = format!("ws://{address}").into_client_request().unwrap();
+            if let Some(origin) = origin {
+                request.headers_mut().insert("Origin", origin.parse().unwrap());
+            }
+            let client = TcpStream::connect(address).await.unwrap();
+            let (server, _) = listener.accept().await.unwrap();
+            let (accepted, connected) = tokio::join!(accept(server), client_async(request, client));
+            assert_eq!(accepted.is_ok(), origin.is_none(), "{origin:?}");
+            match connected {
+                Ok(_) => assert_eq!(origin, None),
+                Err(Error::Http(response)) => assert_eq!(response.status(), 403, "{origin:?}"),
+                Err(e) => panic!("{origin:?}: {e}"),
+            }
+        }
+    }
 
     #[derive(Default)]
     struct FakeHost {
