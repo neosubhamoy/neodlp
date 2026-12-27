@@ -1,6 +1,6 @@
 [package]
 name = "neodlp"
-version = "0.4.5"
+version = "0.4.6"
 description = "Modern Video/Audio Downloader based on YT-DLP with Browser Integration"
 authors = ["neosubhamoy <hey@neosubhamoy.com>"]
 edition = "2021"

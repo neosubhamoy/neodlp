@@ -1,7 +1,7 @@
 {
 	"name": "neodlp",
 	"private": true,
-	"version": "0.4.5",
+	"version": "0.4.6",
 	"description": "Modern Video/Audio Downloader based on YT-DLP with Browser Integration",
 	"author": "neosubhamoy <hey@neosubhamoy.com>",
 	"license": "MIT",
