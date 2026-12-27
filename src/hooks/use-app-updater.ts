@@ -6,6 +6,7 @@ import { useSettingsPageStatesStore } from "@/services/store";
 import { useLogger } from "@/hooks/use-logger";
 import { suitsSystem } from "@/lib/app-update";
 import { sendNotification } from "@tauri-apps/plugin-notification";
+import { toast } from "sonner";
 import usePotServer from "@/hooks/use-pot-server";
 
 export default function useAppUpdater() {
@@ -100,7 +101,11 @@ export default function useAppUpdater() {
 		} catch (error) {
 			// The app keeps running, so let the backend bring the POT server back if it is enabled.
 			await syncPotServer();
-			throw error;
+			LOG.error("NEODLP", `Could not install the app update: ${error}`);
+			toast.error("Update Failed", { description: String(error) });
+			setIsUpdating(false);
+			setDownloadProgress(0);
+			return;
 		}
 		await relaunchApp();
 	};

@@ -36,19 +36,9 @@ import {
 	CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import {
-	AlertDialog,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogHeader,
-	AlertDialogTitle,
-	AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Progress } from "@/components/ui/progress";
-import useAppUpdater from "@/hooks/use-app-updater";
 import { platform } from "@tauri-apps/plugin-os";
-import { Spinner } from "@/components/ui/spinner";
 import * as fs from "@tauri-apps/plugin-fs";
+import { AppUpdateDialog } from "@/components/app-update-dialog";
 
 export function AppSidebar() {
 	const downloadStates = useDownloadStatesStore(
@@ -65,13 +55,9 @@ export function AppSidebar() {
 	const isUpdatingApp = useSettingsPageStatesStore(
 		(state) => state.isUpdatingApp,
 	);
-	const appUpdateDownloadProgress = useSettingsPageStatesStore(
-		(state) => state.appUpdateDownloadProgress,
-	);
 	const currentPlatform = platform();
 	const location = useLocation();
 	const { open } = useSidebar();
-	const { downloadAndInstallAppUpdate } = useAppUpdater();
 	const [showBadge, setShowBadge] = useState(false);
 	const [showUpdateCard, setShowUpdateCard] = useState(false);
 	const [isNativeLinuxApp, setIsNativeLinuxApp] = useState(false);
@@ -243,65 +229,11 @@ export function AppSidebar() {
 							</a>
 						</CardHeader>
 						<CardContent className="grid gap-2.5 p-4">
-							{isNativeLinuxApp ? (
-								<Button
-									className="w-full"
-									size="sm"
-									disabled={ongoingDownloads.length > 0 || isUpdatingApp}
-									render={
-										<a
-											href={`https://github.com/${config.appRepo}/releases/tag/v${appUpdate?.version || "0.0.0"}`}
-											target="_blank"
-										>
-											Download Now
-										</a>
-									}
-								></Button>
-							) : (
-								<AlertDialog>
-									<AlertDialogTrigger
-										render={
-											<Button
-												className="w-full"
-												size="sm"
-												disabled={ongoingDownloads.length > 0 || isUpdatingApp}
-												onClick={() => downloadAndInstallAppUpdate(appUpdate)}
-											>
-												Update Now
-											</Button>
-										}
-									></AlertDialogTrigger>
-									<AlertDialogContent>
-										<AlertDialogHeader>
-											<div className="flex flex-col items-center text-center gap-2">
-												<CircleArrowUp className="size-7 stroke-muted-foreground" />
-												<AlertDialogTitle>
-													Updating {config.appName}
-												</AlertDialogTitle>
-												<AlertDialogDescription className="text-center text-xs mb-2">
-													Updating {config.appName} to v
-													{appUpdate?.version || "0.0.0"}, Please be patience!
-													Do not quit the app untill the update finishes. The
-													app will auto re-launch to complete the update, Please
-													allow all system prompts from {config.appName} if
-													asked.
-												</AlertDialogDescription>
-												<Progress
-													value={appUpdateDownloadProgress}
-													className="w-full"
-												/>
-												<AlertDialogDescription className="flex items-center gap-2 text-center">
-													<Spinner className="stroke-primary" />{" "}
-													<p>Downloading...</p>{" "}
-													<p className="min-w-12">
-														{appUpdateDownloadProgress}%
-													</p>
-												</AlertDialogDescription>
-											</div>
-										</AlertDialogHeader>
-									</AlertDialogContent>
-								</AlertDialog>
-							)}
+							<AppUpdateDialog
+								update={appUpdate}
+								byHand={isNativeLinuxApp}
+								disabled={ongoingDownloads.length > 0 || isUpdatingApp}
+							/>
 						</CardContent>
 					</Card>
 				)}
