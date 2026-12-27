@@ -1,7 +1,7 @@
 id: com.neosubhamoy.neodlp
 
 runtime: org.gnome.Platform
-runtime-version: "50"
+runtime-version: "51"
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
@@ -11,6 +11,7 @@ command: neodlp
 finish-args:
   - --socket=wayland # Show app window on wayland
   - --socket=fallback-x11 # Fallback to X11 if wayland is not available
+  - --socket=pulseaudio # Play sound in the trimmer preview
   - --device=dri # Use OpenGL
   - --share=ipc # Needed for good X11 performance
   - --share=network # Allow network access
@@ -28,6 +29,10 @@ modules:
     buildsystem: autotools
     config-opts:
       - --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt
+      # It doesn't build with the runtime's Nettle 4
+      - --with-openssl
+      - --without-gnutls
+      - --without-libnettle
     sources:
       - type: git
         url: https://github.com/aria2/aria2.git
@@ -42,23 +47,23 @@ modules:
     sources:
       - type: git
         url: https://github.com/neosubhamoy/neodlp.git
-        tag: v0.4.5
-        commit: e66da1a155737abd74975a8568916cd92e688fe6
+        tag: v0.4.6
+        commit: f9770b0106b52f7da8194306d423c89eb6a8c22c
       # Node.js package sources -> flatpak-node-generator npm -o flatpak/node-sources.json package-lock.json
       - node-sources.json
       # Rust package sources -> python3 flatpak-cargo-generator.py src-tauri/Cargo.lock -o flatpak/cargo-sources.json
       - cargo-sources.json
       # yt-dlp stable binary sources
       - type: file
-        url: https://github.com/yt-dlp/yt-dlp/releases/download/2026.03.17/yt-dlp_linux
-        sha256: c2b0189f581fe4a2ddd41954f1bcb7d327db04b07ed0dea97e4f1b3e09b5dd8e
+        url: https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux
+        sha256: 57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a
         dest: src-tauri/binaries
         dest-filename: yt-dlp-x86_64-unknown-linux-gnu
         only-arches:
           - x86_64
       - type: file
-        url: https://github.com/yt-dlp/yt-dlp/releases/download/2026.03.17/yt-dlp_linux_aarch64
-        sha256: 6bfa19736181da9e2e066f9c767da2f24fdcc5e148fa5034d1feb09132f89ad5
+        url: https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux_aarch64
+        sha256: 13bfe554bc33a4c476a57f95484ddc3003a67d57381002ce2193005b84cbb81a
         dest: src-tauri/binaries
         dest-filename: yt-dlp-aarch64-unknown-linux-gnu
         only-arches:
@@ -80,15 +85,15 @@ modules:
           - aarch64
       # deno stable binary archive sources
       - type: archive
-        url: https://github.com/denoland/deno/releases/download/v2.8.0/deno-x86_64-unknown-linux-gnu.zip
-        sha256: be2c8b53c8ca1d66be76feb9b1a524419da708b00d4ca074cf5c633c81c1627b
+        url: https://github.com/denoland/deno/releases/download/v2.9.9/deno-x86_64-unknown-linux-gnu.zip
+        sha256: 96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909
         dest: src-tauri/resources/downloads
         dest-filename: deno-x86_64-unknown-linux-gnu.zip
         only-arches:
           - x86_64
       - type: archive
-        url: https://github.com/denoland/deno/releases/download/v2.8.0/deno-aarch64-unknown-linux-gnu.zip
-        sha256: 933a6a7d2985957271cd2085a5a5a1832398aa221a354daab5635196cf2cbbae
+        url: https://github.com/denoland/deno/releases/download/v2.9.9/deno-aarch64-unknown-linux-gnu.zip
+        sha256: 038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1
         dest: src-tauri/resources/downloads
         dest-filename: deno-aarch64-unknown-linux-gnu.zip
         only-arches:
