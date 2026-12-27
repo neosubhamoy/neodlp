@@ -1,12 +1,12 @@
 # Maintainer: Subhamoy Biswas <hey@neosubhamoy.com>
 pkgname=neodlp
 pkgver=0.4.6
-pkgrel=1
+pkgrel=2
 pkgdesc="Modern video/audio downloader based on yt-dlp with browser integration"
 arch=('x86_64' 'aarch64')
 url="https://github.com/neosubhamoy/neodlp"
 license=('MIT')
-depends=('cairo' 'desktop-file-utils' 'gdk-pixbuf2' 'glib2' 'gtk3' 'hicolor-icon-theme' 'libsoup' 'pango' 'webkit2gtk-4.1' 'libappindicator-gtk3' 'ffmpeg' 'deno' 'aria2')
+depends=('cairo' 'desktop-file-utils' 'gdk-pixbuf2' 'glib2' 'gtk3' 'hicolor-icon-theme' 'libsoup' 'pango' 'webkit2gtk-4.1' 'libappindicator-gtk3' 'ffmpeg' 'deno' 'aria2' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-libav' 'gst-plugin-pipewire')
 makedepends=('curl' 'jq')
 provides=('yt-dlp')
 conflicts=('yt-dlp')
