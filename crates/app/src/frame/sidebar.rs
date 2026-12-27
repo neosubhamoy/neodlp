@@ -91,9 +91,9 @@ impl RenderOnce for Sidebar {
                     .flex_col()
                     .gap(theme.space(2.))
                     .p(theme.space(2.))
-                    .when_some(update, |footer, version| {
+                    .when_some(update, |footer, release| {
                         if settled {
-                            footer.child(update_card(&version, cx))
+                            footer.child(update_card(&release.version, cx))
                         } else if !open {
                             footer.child(update_hint(cx))
                         } else {
@@ -288,12 +288,17 @@ mod tests {
         cx.update(|window, cx| {
             assert!(window.try_find("download-update").is_none());
             app.tools.update(cx, |tools, cx| {
-                tools.app_update = Some("9.0.0".into());
+                tools.app_update = Some(crate::testing::release("9.0.0"));
                 cx.notify();
             });
         });
         settle(cx);
         cx.update(|window, cx| window.click("download-update", cx));
+        settle(cx);
+        assert_eq!(cx.opened_url(), None, "first they can read what is new");
+        cx.update(|window, cx| window.click("changelog-yes", cx));
+        settle(cx);
+        cx.update(|window, _| assert!(window.try_find("changelog-popup").is_none()));
         assert_eq!(
             cx.opened_url().as_deref(),
             Some("https://github.com/neosubhamoy/neodlp/releases/tag/v9.0.0")

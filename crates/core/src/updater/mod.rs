@@ -32,6 +32,14 @@ pub struct Updater {
     found: Mutex<Option<Update>>,
 }
 
+/// What to tell the user about a newer version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub version: String,
+    /// The changelog, in Markdown. May be empty.
+    pub notes: String,
+}
+
 #[derive(Debug, Clone)]
 struct Update {
     version: Version,
@@ -71,8 +79,8 @@ impl Updater {
         Self { client, manifest, key, target, found: Mutex::default() }
     }
 
-    /// Returns the version of a newer release that this computer can use.
-    pub async fn find(&self, current: &str) -> Result<Option<String>, String> {
+    /// Returns a newer release that this computer can use.
+    pub async fn find(&self, current: &str) -> Result<Option<Release>, String> {
         let current = Version::parse(current).map_err(|e| e.to_string())?;
         let bytes = self.get(&self.manifest, |_| {}).await?;
         let manifest: Manifest =
@@ -96,7 +104,7 @@ impl Updater {
             return Ok(None);
         }
         *self.found.lock().unwrap() = update;
-        Ok(Some(version.to_string()))
+        Ok(Some(Release { version: version.to_string(), notes: manifest.notes.unwrap_or_default() }))
     }
 
     /// Downloads what [`find`](Self::find) found. `progress` gets percentages.
@@ -212,7 +220,7 @@ pub(crate) mod testing {
         let address = format!("http://{}", listener.local_addr().unwrap());
         let file = |name: &str| json!({"url": format!("{address}/{name}"), "signature": signature});
         let manifest = json!({
-            "version": "2.0.0", "requirements": {"windows": "10.0.17763"},
+            "version": "2.0.0", "notes": "- **New**", "requirements": {"windows": "10.0.17763"},
             "platforms": {"windows-x86_64-nsis": file("a.exe"), "linux-x86_64-deb": file("a.deb")},
         })
         .to_string();
@@ -246,7 +254,8 @@ mod tests {
     async fn an_update_is_found_downloaded_and_verified() {
         let updater = offering("windows", Some(Package::Nsis), FILE.len()).await;
         assert!(updater.download(|_| {}).await.is_err(), "nothing was found yet");
-        assert_eq!(updater.find("1.0.0").await, Ok(Some("2.0.0".into())));
+        let release = Release { version: "2.0.0".into(), notes: "- **New**".into() };
+        assert_eq!(updater.find("1.0.0").await, Ok(Some(release)));
         let progress = RefCell::new(Vec::new());
         let update = updater.download(|percent| progress.borrow_mut().push(percent)).await.unwrap();
         assert_eq!((update.file.as_slice(), update.package), (FILE, Package::Nsis));
@@ -257,7 +266,7 @@ mod tests {
     #[tokio::test]
     async fn only_what_can_be_installed_is_offered() {
         let find = |os, package, current: &'static str| async move {
-            offering(os, package, 0).await.find(current).await.unwrap()
+            offering(os, package, 0).await.find(current).await.unwrap().map(|release| release.version)
         };
         assert_eq!(find("windows", Some(Package::Nsis), "2.0.0").await, None);
         assert_eq!(find("windows", Some(Package::Msi), "1.0.0").await, None);

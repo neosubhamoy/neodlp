@@ -10,7 +10,7 @@ use std::time::Duration;
 const YT_DLP: &str = "2026.12.18.232715";
 const DENO: &str = "2.9.9";
 const ARIA2: &str = "1.37.0";
-/// Needs macOS 12, see `bundle::macos`.
+/// Needs macOS 12, see `bundle::MACOS`.
 const FFMPEG_MACOS_ARM: &str = "1795207104_9.1";
 /// LGPL builds, see `packaging/licenses`.
 const MPV_MACOS: &str = "v0.7.3";

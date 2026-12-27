@@ -1,5 +1,5 @@
 //! Every component in every colour scheme, to compare with the design:
-//! `cargo run -p neodlp-app --example gallery -- [scheme] [light|dark] [dialog|confirm|update|toasts]`.
+//! `cargo run -p neodlp-app --example gallery -- [scheme] [light|dark] [dialog|confirm|update|changelog|toasts]`.
 //! The last one is open from the start.
 
 use futures::FutureExt as _;
@@ -53,6 +53,7 @@ use neodlp_core::logic::paginate::Page;
 use neodlp_core::preview::player::{Player, PreviewError};
 use neodlp_core::settings::{ColorScheme, Settings, Theme};
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use neodlp_core::updater::Release;
 use neodlp_core::updater::install::Next;
 use neodlp_core::websocket::WsStatus;
 use serde_json::json;
@@ -113,7 +114,7 @@ impl Backend for Pictures {
     fn fetch_metadata(&self, _: &str) -> Reply<Result<Media, String>> {
         unimplemented!()
     }
-    fn find_app_update(&self, _: &'static str) -> Reply<Result<Option<String>, String>> {
+    fn find_app_update(&self, _: &'static str) -> Reply<Result<Option<Release>, String>> {
         unimplemented!()
     }
     fn install_app_update(&self, _: UnboundedSender<f64>) -> Reply<Result<Next, String>> {
@@ -227,6 +228,11 @@ struct Gallery {
     update: Entity<UpdateDialog>,
 }
 
+const CHANGELOG: &str = "### Changelog\n\n- **A new app**, written in Rust, that needs less memory\n- Videos can be \
+    played before they are downloaded, with `mpv`\n- Updates only for systems that can run them, see \
+    [the website](https://neodlp.neosubhamoy.com)\n\n### Notes\n\n> **Caution**\n>\n> Complete or cancel all \
+    paused downloads before updating.\n\n1. One\n2. Two\n\n| Program | Version |\n| :-- | :-- |\n| yt-dlp | 2026.12 |";
+
 impl Gallery {
     fn new(
         scheme: ColorScheme,
@@ -240,10 +246,14 @@ impl Gallery {
             input.update(cx, |input, cx| input.set_value(value, window, cx));
             input
         };
-        if open == "update" {
+        if ["update", "changelog"].contains(&open) {
             AppState::get(cx).tools.update(cx, |tools, _| {
-                tools.app_update = Some("1.0.0".into());
-                tools.installing = Some(42.5);
+                tools.app_update = Some(Release {
+                    version: "1.0.0".into(),
+                    notes: CHANGELOG.into(),
+                });
+                tools.reading_changelog = open == "changelog";
+                tools.installing = (open == "update").then_some(42.5);
             });
         }
         let gallery = Self {

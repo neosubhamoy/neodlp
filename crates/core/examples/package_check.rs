@@ -165,7 +165,7 @@ async fn update(package: &str, version: &str) -> Result<(), String> {
     };
     let updater = Updater::new(Some(package));
     let found = updater.find(version).await?.ok_or("No update was found")?;
-    println!("Found {found}");
+    println!("Found {}", found.version);
     let next = updater.download(|_| {}).await?.install().await?;
     println!("{next:?}");
     Ok(())

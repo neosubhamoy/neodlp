@@ -76,7 +76,7 @@ fn release(dir: &Path, tag: &str, url: Option<&str>) -> Result<(), String> {
         signer.sign(package, version)?;
     }
     let changelog = std::fs::read_to_string(target::root().join("CHANGELOG.md")).map_err(|e| e.to_string())?;
-    let notes = manifest::notes(&changelog, tag);
+    let notes = manifest::notes_for_the_app(&manifest::notes(&changelog, tag));
     let github = format!("https://github.com/neosubhamoy/neodlp/releases/download/{tag}");
     let manifest = manifest::manifest(dir, version, &notes, url.unwrap_or(&github))?;
     let write = |name: &str, content: &str| std::fs::write(dir.join(name), content).map_err(|e| e.to_string());

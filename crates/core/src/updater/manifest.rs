@@ -75,6 +75,9 @@ pub struct File {
 pub struct Manifest {
     #[serde(deserialize_with = "version")]
     pub version: Version,
+    /// The changelog, in Markdown.
+    #[serde(default)]
+    pub notes: Option<String>,
     #[serde(default)]
     platforms: HashMap<String, File>,
     #[serde(default)]

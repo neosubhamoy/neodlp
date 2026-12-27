@@ -1,15 +1,13 @@
 //! The list of a release's packages that the updater reads.
 
-use crate::bundle::macos;
-use crate::target::Arch;
+use crate::bundle::MACOS;
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::Path;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 /// The lowest version of each system that can run the app. Computers below stay on what they have.
-const REQUIREMENTS: [(&str, &str); 3] =
-    [("windows", "10.0.17763"), ("darwin", macos(Arch::X64)), ("darwin-aarch64", macos(Arch::Arm64))];
+const REQUIREMENTS: [(&str, &str); 2] = [("windows", "10.0.17763"), ("darwin", MACOS)];
 
 /// The names a package has in the manifest. The general one is for versions of the app that ask
 /// without the kind of their package.
@@ -63,6 +61,29 @@ pub fn manifest(dir: &Path, version: &str, notes: &str, url: &str) -> Result<Val
 /// Fills in the placeholders of `CHANGELOG.md`.
 pub fn notes(changelog: &str, tag: &str) -> String {
     changelog.replace("<release_tag>", tag).replace("<version>", version_of(tag))
+}
+
+/// What the app shows of the changelog before updating: without the lists of programs and downloads,
+/// which are for the release's page, and without GitHub's own syntax for warnings.
+pub fn notes_for_the_app(notes: &str) -> String {
+    let mut shown = true;
+    let mut text = Vec::new();
+    for line in notes.lines() {
+        if let Some(title) = line.strip_prefix("### ") {
+            shown = !["Shipped Binaries", "Download Section"].contains(&title.trim());
+        }
+        let warning = line.strip_prefix("> [!").and_then(|rest| rest.trim_end().strip_suffix(']'));
+        match warning {
+            _ if !shown => {}
+            Some(kind) if !kind.is_empty() => {
+                let (first, rest) = kind.split_at(1);
+                text.push(format!("> **{first}{}**", rest.to_lowercase()));
+                text.push(">".into());
+            }
+            _ => text.push(line.to_owned()),
+        }
+    }
+    text.join("\n").trim().to_owned()
 }
 
 /// `1.0.0` of `v1.0.0` and `v1.0.0-test`.
@@ -126,8 +147,7 @@ mod tests {
         assert_eq!(file["url"], "https://x.example/v1.0.0/NeoDLP_1.0.0_arm64_en-US.msi");
         assert_eq!(file["signature"], "signature of NeoDLP_1.0.0_arm64_en-US.msi");
         assert_eq!(platforms["windows-x86_64"], platforms["windows-x86_64-nsis"]);
-        assert_eq!(manifest["requirements"]["darwin"], "11.0");
-        assert_eq!(manifest["requirements"]["darwin-aarch64"], "12.0");
+        assert_eq!(manifest["requirements"], json!({"windows": "10.0.17763", "darwin": "12.0"}));
     }
 
     #[test]
@@ -135,6 +155,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(PACKAGES[2]), "").unwrap();
         assert!(manifest(dir.path(), "1.0.0", "", "").unwrap_err().contains("amd64.deb"));
+    }
+
+    #[test]
+    fn the_app_gets_only_what_changed() {
+        let changelog = "### Changelog\n\n- New\n\n### Notes\n\n> [!CAUTION]\n> Wait\n\n### Shipped Binaries\n\n| a |\n\n\
+            ### Download Section\n\n> ⬆️ icon\n";
+        assert_eq!(notes_for_the_app(changelog), "### Changelog\n\n- New\n\n### Notes\n\n> **Caution**\n>\n> Wait");
+        let real = fs::read_to_string(crate::target::root().join("CHANGELOG.md")).unwrap();
+        let shown = notes_for_the_app(&real);
+        assert!(shown.contains("### Changelog") && !shown.contains("releases/download") && !shown.contains("[!"));
     }
 
     #[test]

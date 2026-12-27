@@ -20,9 +20,9 @@ use neodlp_core::paths::AppPaths;
 use neodlp_core::preview::player::{Player, PreviewError};
 use neodlp_core::settings::Settings;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
-use neodlp_core::updater::Updater;
 use neodlp_core::updater::install::Next;
 use neodlp_core::updater::manifest::Package;
+use neodlp_core::updater::{Release, Updater};
 use neodlp_core::websocket::WsStatus;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -55,8 +55,8 @@ pub trait Backend: 'static {
     fn ytdlp_version(&self) -> Reply<Result<String, String>>;
     /// Fails only when an update is already running.
     fn update_ytdlp(&self, channel: String) -> Reply<Result<UpdateOutcome, String>>;
-    /// Looks for a release of NeoDLP newer than `current` and returns its version.
-    fn find_app_update(&self, current: &'static str) -> Reply<Result<Option<String>, String>>;
+    /// Looks for a release of NeoDLP newer than `current`.
+    fn find_app_update(&self, current: &'static str) -> Reply<Result<Option<Release>, String>>;
     /// Downloads and installs what was found. `progress` gets percentages.
     fn install_app_update(&self, progress: UnboundedSender<f64>) -> Reply<Result<Next, String>>;
     /// Copies the integration files into place (macOS and Linux).
@@ -122,12 +122,7 @@ pub struct CoreBackend {
 }
 
 impl CoreBackend {
-    pub fn new(
-        core: Core,
-        runtime: Handle,
-        paths: &AppPaths,
-        package: Option<Package>,
-    ) -> Self {
+    pub fn new(core: Core, runtime: Handle, paths: &AppPaths, package: Option<Package>) -> Self {
         Self {
             core,
             runtime,
@@ -160,7 +155,9 @@ impl Backend for CoreBackend {
                 let moving = move || move_partial(&partial_dir(&std::env::temp_dir()), &new);
                 match tokio::task::spawn_blocking(moving).await {
                     Ok(Ok(0)) => {}
-                    Ok(Ok(count)) => log::info!("Moved {count} unfinished file(s) out of the temporary folder"),
+                    Ok(Ok(count)) => {
+                        log::info!("Moved {count} unfinished file(s) out of the temporary folder")
+                    }
                     Ok(Err(e)) => log::warn!("Could not move all unfinished downloads: {e}"),
                     Err(e) => log::warn!("Could not move unfinished downloads: {e}"),
                 }
@@ -197,7 +194,7 @@ impl Backend for CoreBackend {
         self.run(async move { core.ytdlp.update(&channel).await })
     }
 
-    fn find_app_update(&self, current: &'static str) -> Reply<Result<Option<String>, String>> {
+    fn find_app_update(&self, current: &'static str) -> Reply<Result<Option<Release>, String>> {
         let updater = self.updater.clone();
         self.run(async move { updater.find(current).await })
     }

@@ -17,12 +17,7 @@ pub const APP_ID: &str = "com.neosubhamoy.neodlp";
 const DESCRIPTION: &str =
     "Cross-platform Video/Audio Downloader Desktop App based on YT-DLP with Modern UI and Browser Integration";
 /// The lowest version of macOS that the app, its libraries and FFmpeg are built for.
-pub const fn macos(arch: Arch) -> &'static str {
-    match arch {
-        Arch::X64 => "11.0",
-        Arch::Arm64 => "12.0",
-    }
-}
+pub const MACOS: &str = "12.0";
 
 /// The programs shipped with the app. On Linux, packages of the distribution provide the others.
 pub fn programs(os: Os) -> &'static [&'static str] {
@@ -143,7 +138,7 @@ fn settings(target: Target, staged: &Path) -> Result<BundleSettings, String> {
         },
         macos: MacOsSettings {
             frameworks: Some(frameworks.iter().map(|path| text(path)).collect()),
-            minimum_system_version: Some(macos(target.arch).into()),
+            minimum_system_version: Some(MACOS.into()),
             provider_short_name: Some("neosubhamoy".into()),
             ..Default::default()
         },
@@ -188,7 +183,7 @@ pub fn release_build(target: Target, action: &str) -> Command {
     cargo.current_dir(root()).args([action, "--release", "--locked", "--target", &target.triple()]);
     match target.os {
         Os::MacOs => {
-            cargo.env("MACOSX_DEPLOYMENT_TARGET", macos(target.arch));
+            cargo.env("MACOSX_DEPLOYMENT_TARGET", MACOS);
         }
         // Not every Windows has the C runtime.
         Os::Windows => {

@@ -429,7 +429,8 @@ fn check_app_update(cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         let found = search.await;
         cx.update(|cx| match found {
-            Ok(Some(version)) => {
+            Ok(Some(release)) => {
+                let version = &release.version;
                 let message = format!("App update available v{version}");
                 app.log(LogLevel::Info, LOG_SOURCE, message, cx);
                 let settings = &app.settings.read(cx).values;
@@ -438,7 +439,7 @@ fn check_app_update(cx: &mut App) -> Task<()> {
                     crate::bridge::notify("app-update", &title, UPDATE_ADVICE, cx);
                 }
                 app.tools.update(cx, |tools, cx| {
-                    tools.app_update = Some(version);
+                    tools.app_update = Some(release);
                     cx.notify();
                 });
             }
@@ -455,7 +456,11 @@ fn check_app_update(cx: &mut App) -> Task<()> {
 pub fn install_app_update(cx: &mut App) -> Task<()> {
     let app = AppState::get(cx);
     let tools = app.tools.read(cx);
-    let Some(version) = tools.app_update.clone() else {
+    let Some(version) = tools
+        .app_update
+        .as_ref()
+        .map(|release| release.version.clone())
+    else {
         return Task::ready(());
     };
     if tools.installing.is_some() || app.downloads.read(cx).ongoing() > 0 {
@@ -840,7 +845,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) -> (Rc<FakeBackend>, AppState) {
         let backend = FakeBackend::new(loaded);
-        *backend.release.borrow_mut() = Ok(Some("2.0.0".into()));
+        *backend.release.borrow_mut() = Ok(Some(crate::testing::release("2.0.0")));
         let app = start_with(&backend, environment, false, cx);
         (backend, app)
     }
@@ -852,7 +857,10 @@ mod tests {
         loaded.settings.update_notification = true;
         let (_, app) = with_release(loaded, Environment::test(), cx);
         cx.update(|cx| {
-            assert_eq!(app.tools.read(cx).app_update.as_deref(), Some("2.0.0"));
+            assert_eq!(
+                app.tools.read(cx).app_update,
+                Some(crate::testing::release("2.0.0"))
+            );
             assert_eq!(last_log(&app, cx), "App update available v2.0.0");
         });
         let shown = cx.shown_system_notifications();

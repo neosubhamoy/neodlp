@@ -14,6 +14,7 @@ use neodlp_core::logic::events::{Download, Downloads, Finished};
 use neodlp_core::logic::library::is_ongoing;
 use neodlp_core::tools::pot::PotStatus;
 use neodlp_core::tools::ytdlp::Platform;
+use neodlp_core::updater::Release;
 use neodlp_core::websocket::WsStatus;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -238,7 +239,9 @@ pub struct Tools {
     pub ytdlp_version: Option<String>,
     pub updating_ytdlp: bool,
     /// A newer version of the app.
-    pub app_update: Option<String>,
+    pub app_update: Option<Release>,
+    /// Whether the user is reading what is new in it.
+    pub reading_changelog: bool,
     /// How much of it was downloaded, in percent, while it is being installed.
     pub installing: Option<f64>,
 }

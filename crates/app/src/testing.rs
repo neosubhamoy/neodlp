@@ -18,6 +18,7 @@ use neodlp_core::logic::media::Media;
 use neodlp_core::preview::player::{Feed, Player, PreviewError};
 use neodlp_core::settings::Settings;
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
+use neodlp_core::updater::Release;
 use neodlp_core::updater::install::Next;
 use neodlp_core::websocket::WsStatus;
 use serde_json::{Value, json};
@@ -28,12 +29,18 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub fn release(version: &str) -> Release {
+    Release {
+        version: version.into(),
+        notes: "### New\n\n- A faster app".into(),
+    }
+}
+
 pub struct FakeBackend {
     calls: RefCell<Vec<String>>,
     pub loaded: RefCell<Result<Loaded, String>>,
     pub update: RefCell<Result<UpdateOutcome, String>>,
-    /// The version of a newer release.
-    pub release: RefCell<Result<Option<String>, String>>,
+    pub release: RefCell<Result<Option<Release>, String>>,
     pub installing: RefCell<Result<Next, String>>,
     /// Where the progress of installing goes.
     pub install_progress: RefCell<Option<UnboundedSender<f64>>>,
@@ -200,7 +207,7 @@ impl Backend for FakeBackend {
         ready(self.update.borrow().clone()).boxed()
     }
 
-    fn find_app_update(&self, current: &'static str) -> Reply<Result<Option<String>, String>> {
+    fn find_app_update(&self, current: &'static str) -> Reply<Result<Option<Release>, String>> {
         self.called(format!("find_app_update {current}"));
         ready(self.release.borrow().clone()).boxed()
     }
