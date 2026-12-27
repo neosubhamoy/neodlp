@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Installs NeoDLP 0.4.5, upgrades it with a new package and checks the result.
 
-    upgrade.py <nsis|msi|app|deb|rpm> <hand|updater> <folder with packages> [package_check]
+    upgrade.py <nsis|msi|app|deb|rpm> <hand|updater|bridge> <folder with packages> [package_check]
 
 `hand` starts the new package like a user does, `updater` lets the app's own updater do it. That
 needs the output of `cargo xtask release <folder> v1.0.0 http://127.0.0.1:8765` in the folder and
 `package_check` (crates/core/examples), which also tries mpv's library. The packages must have
 version 1.0.0: `cargo xtask bundle host 1.0.0`.
+
+`bridge` lets 0.4.6 update itself with Tauri's updater, which is how users get to 1.0.0. It has to
+be in `old` in the folder, and to press its own buttons (`update-by-itself.js`).
 
 This installs and removes programs and writes to the app's data, so it only runs on machines that
 are thrown away afterwards.
@@ -28,7 +31,7 @@ import urllib.request
 from pathlib import Path
 
 ID = "com.neosubhamoy.neodlp"
-OLD, NEW = "0.4.5", "1.0.0"
+OLD, BRIDGE, NEW = "0.4.5", "0.4.6", "1.0.0"
 PORT = 8765
 SYSTEM = platform.system()
 ARM = platform.machine().lower() in ("arm64", "aarch64")
@@ -272,6 +275,10 @@ def ask_like_the_browser(kind):
         size = struct.unpack("=I", rest[:4])[0]
         answers.append(json.loads(rest[4 : 4 + size]))
         rest = rest[4 + size :]
+    if SYSTEM == "Windows" and (not answers or answers[-1].get("status") != "success"):
+        # Windows sometimes refuses the port: is it reserved, or does another program have it?
+        subprocess.run(["netsh", "interface", "ipv4", "show", "excludedportrange", "protocol=tcp"])
+        subprocess.run("netstat -ano | findstr 53511", shell=True)
     expect(answers and answers[-1].get("status") == "success", f"The browser got {answers}, {result.stderr}")
 
 
@@ -348,6 +355,19 @@ def update_itself(kind, tool):
     if SYSTEM == "Windows":
         wait_for(is_running, 60, "The installer didn't start the app again")
         stop_all()
+
+
+def update_bridge(kind):
+    step("Let Tauri's updater do it")
+    log = TEMP / "bridge.log"
+    app = start(program(kind), log)
+    try:
+        wait_for(lambda: installed_versions(kind) == [NEW], 180, f"Still {installed_versions(kind)}")
+        wait_for(lambda: app.poll() is not None, 60, "The old version didn't end")
+        wait_for(is_running, 60, "The new version wasn't started")
+    finally:
+        stop_all()
+        print(log.read_text(errors="replace"))
 
 
 def play(kind, tool, folder):
@@ -438,21 +458,29 @@ def main(kind, way, folder, tool=None):
     pattern = KINDS[kind][0]
     new = list(folder.glob(pattern.replace("*", NEW, 1)))
     expect(len(new) == 1, f"Expected one package {pattern}, found {new}")
-    old = TEMP / pattern.replace("*", OLD)
+    before = BRIDGE if way == "bridge" else OLD
+    old = TEMP / pattern.replace("*", before)
     # On macOS the new one has the same name.
-    if "*" in pattern and (folder / old.name).exists():
+    if way == "bridge":
+        shutil.copy(folder / "old" / old.name, old)
+    elif "*" in pattern and (folder / old.name).exists():
         shutil.copy(folder / old.name, old)
     else:
         download(f"https://github.com/neosubhamoy/neodlp/releases/download/v{OLD}/{old.name}", old)
 
-    serve(folder)
+    # 0.4.6 would update itself before it has any data.
+    if way != "bridge":
+        serve(folder)
     if kind == "msi":
         spare_the_runner()
     install(kind, old)
-    expect(installed_versions(kind) == [OLD], f"Installed: {installed_versions(kind)}")
+    expect(installed_versions(kind) == [before], f"Installed: {installed_versions(kind)}")
     add_data(program(kind))
     if way == "updater":
         update_itself(kind, tool)
+    elif way == "bridge":
+        serve(folder)
+        update_bridge(kind)
     else:
         install(kind, new[0])
     expect(installed_versions(kind) == [NEW], f"Installed: {installed_versions(kind)}")
@@ -467,7 +495,7 @@ def main(kind, way, folder, tool=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (4, 5) or sys.argv[1] not in KINDS or sys.argv[2] not in ("hand", "updater"):
+    if len(sys.argv) not in (4, 5) or sys.argv[1] not in KINDS or sys.argv[2] not in ("hand", "updater", "bridge"):
         sys.exit(__doc__)
     sys.stdout.reconfigure(encoding="utf-8")
     try:

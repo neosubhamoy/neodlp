@@ -181,6 +181,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY=$(sed -n 1p key.txt) cargo xtask release out v1.0.0 $URL
           CHECK=$(cargo xtask package-check "$(sed -n 2p key.txt)" $URL/latest-v2.json | tail -n 1 | tr -d '\r')
           cp "$CHECK" out/
+          sed -n 2p key.txt > out/key.pub
           ls -l out
 
       - name: 📤 Keep the packages
@@ -265,6 +266,114 @@ jobs:
           vtool -show-build /tmp/neodlp-dmg/NeoDLP.app/Contents/MacOS/neodlp
           plutil -p /tmp/neodlp-dmg/NeoDLP.app/Contents/Info.plist
           hdiutil detach /tmp/neodlp-dmg
+
+  # Users get to 1.0.0 with the updater of 0.4.6, which is Tauri's. This one asks this machine for
+  # updates, trusts the key of this run and presses its own buttons. Otherwise it is what is released.
+  bridge:
+    name: Upgrade 0.4.6 (${{ matrix.target }})
+    needs: packages
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, target: windows-x64, triple: x86_64-pc-windows-msvc, config: windows-x86_64, download: win32 x64 }
+          - { runner: windows-11-arm, target: windows-arm64, triple: aarch64-pc-windows-msvc, config: windows-aarch64, download: win32 arm64 }
+          - { runner: macos-latest, target: macos-arm64, triple: aarch64-apple-darwin, config: macos-aarch64, download: darwin arm64 }
+          - { runner: macos-15-intel, target: macos-x64, triple: x86_64-apple-darwin, config: macos-x86_64, download: darwin x64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 🚚 Checkout 0.4.6
+        uses: actions/checkout@v7
+        with:
+          ref: release/0.4.6
+
+      - name: 🚚 Checkout the tests
+        uses: actions/checkout@v7
+        with:
+          path: checks
+          sparse-checkout: packaging/tests
+
+      - name: 📥 Get the packages of 1.0.0
+        uses: actions/download-artifact@v8
+        with:
+          name: packages-${{ matrix.target }}
+          path: out
+
+      - name: 📦 Setup node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+
+      - name: 🛠️ Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+
+      - name: 🛠️ Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+          key: bridge
+          cache-on-failure: true
+
+      - name: 📥 Download binaries
+        run: |
+          npm ci
+          npm run download -- ${{ matrix.download }}
+
+      - name: 📦 Build 0.4.6
+        run: |
+          cp checks/packaging/tests/update-by-itself.js public/
+          node -e '
+            const fs = require("fs");
+            const page = fs.readFileSync("index.html", "utf8");
+            fs.writeFileSync("index.html", page.replace("</body>", "<script src=\"/update-by-itself.js\"></script></body>"));
+            fs.writeFileSync("test.json", JSON.stringify({
+              bundle: { createUpdaterArtifacts: false },
+              plugins: { updater: {
+                pubkey: fs.readFileSync("out/key.pub", "utf8").trim(),
+                endpoints: ["http://127.0.0.1:8765/latest-v2.json"],
+                dangerousInsecureTransportProtocol: true,
+              } },
+            }));'
+          npx tauri build --target ${{ matrix.triple }} --config src-tauri/tauri.${{ matrix.config }}.conf.json --config test.json \
+            --bundles ${{ runner.os == 'macOS' && 'app' || 'nsis,msi' }}
+          mkdir out/old
+          cd src-tauri/target/${{ matrix.triple }}/release/bundle
+          if [ "$RUNNER_OS" = macOS ]; then
+            tar -czf "$GITHUB_WORKSPACE/out/old/NeoDLP_${{ matrix.target == 'macos-x64' && 'x64' || 'aarch64' }}.app.tar.gz" -C macos NeoDLP.app
+          else
+            cp nsis/*.exe msi/*.msi "$GITHUB_WORKSPACE/out/old/"
+          fi
+
+      - name: 📤 Keep it
+        uses: actions/upload-artifact@v7
+        with:
+          name: neodlp-0.4.6-test-${{ matrix.target }}
+          path: out/old
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: ⬆️ Upgrade with the app package
+        if: runner.os == 'macOS'
+        run: |
+          chmod +x out/package_check*
+          python3 checks/packaging/tests/upgrade.py app bridge out out/package_check
+
+      - name: ⬆️ Upgrade with NSIS
+        if: runner.os == 'Windows'
+        run: python checks/packaging/tests/upgrade.py nsis bridge out out/package_check.exe
+
+      - name: ⬆️ Upgrade with the MSI
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: python checks/packaging/tests/upgrade.py msi bridge out out/package_check.exe
 
   flatpak:
     name: Flatpak
