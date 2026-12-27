@@ -1,4 +1,5 @@
 import { execSync } from "child_process";
+import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -39,6 +40,8 @@ function getArchesForBin(bin) {
 const versions = {
 	"yt-dlp": "2026.12.18.232715",
 	"ffmpeg-ffprobe": "latest",
+	// Needs macOS 12.
+	"ffmpeg-macos-arm64": "1795207104_9.1",
 	deno: "2.9.9",
 	aria2c: "1.37.0",
 	"neodlp-pot": "0.8.1",
@@ -269,21 +272,16 @@ const binaries = {
 		//     ]
 		// },
 		{
-			name: "ffmpeg-universal-apple-darwin",
+			name: "ffmpeg-x86_64-apple-darwin",
+			// It is only for Intel, whatever the file's name says.
 			platform: "darwin",
 			url: `https://github.com/neosubhamoy/evermeet-static-ffmpeg/releases${versions["ffmpeg-ffprobe"] === "latest" ? "/latest" : ""}/download${versions["ffmpeg-ffprobe"] !== "latest" ? "/" + versions["ffmpeg-ffprobe"] : ""}/ffmpeg-universal-apple-darwin.zip`,
 			src: path.join(downloadDir, "ffmpeg-universal-apple-darwin.zip"),
 			dest: null,
 			archive: {
 				type: "zip",
-				binSrc: [
-					path.join(downloadDir, "ffmpeg"),
-					path.join(downloadDir, "ffmpeg"),
-				],
-				binDest: [
-					path.join(binDir, "ffmpeg-x86_64-apple-darwin"),
-					path.join(binDir, "ffmpeg-aarch64-apple-darwin"),
-				],
+				binSrc: [path.join(downloadDir, "ffmpeg")],
+				binDest: [path.join(binDir, "ffmpeg-x86_64-apple-darwin")],
 			},
 			cleanup: [
 				path.join(downloadDir, "ffmpeg-universal-apple-darwin.zip"),
@@ -291,24 +289,55 @@ const binaries = {
 			],
 		},
 		{
-			name: "ffprobe-universal-apple-darwin",
+			name: "ffprobe-x86_64-apple-darwin",
+			// It is only for Intel, whatever the file's name says.
 			platform: "darwin",
 			url: `https://github.com/neosubhamoy/evermeet-static-ffmpeg/releases${versions["ffmpeg-ffprobe"] === "latest" ? "/latest" : ""}/download${versions["ffmpeg-ffprobe"] !== "latest" ? "/" + versions["ffmpeg-ffprobe"] : ""}/ffprobe-universal-apple-darwin.zip`,
 			src: path.join(downloadDir, "ffprobe-universal-apple-darwin.zip"),
 			dest: null,
 			archive: {
 				type: "zip",
-				binSrc: [
-					path.join(downloadDir, "ffprobe"),
-					path.join(downloadDir, "ffprobe"),
-				],
-				binDest: [
-					path.join(binDir, "ffprobe-x86_64-apple-darwin"),
-					path.join(binDir, "ffprobe-aarch64-apple-darwin"),
-				],
+				binSrc: [path.join(downloadDir, "ffprobe")],
+				binDest: [path.join(binDir, "ffprobe-x86_64-apple-darwin")],
 			},
 			cleanup: [
 				path.join(downloadDir, "ffprobe-universal-apple-darwin.zip"),
+				path.join(downloadDir, "ffprobe"),
+			],
+		},
+		{
+			name: "ffmpeg-aarch64-apple-darwin",
+			platform: "darwin",
+			url: `https://ffmpeg.martin-riedl.de/download/macos/arm64/${versions["ffmpeg-macos-arm64"]}/ffmpeg.zip`,
+			sha256:
+				"1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+			src: path.join(downloadDir, "ffmpeg-aarch64-apple-darwin.zip"),
+			dest: null,
+			archive: {
+				type: "zip",
+				binSrc: [path.join(downloadDir, "ffmpeg")],
+				binDest: [path.join(binDir, "ffmpeg-aarch64-apple-darwin")],
+			},
+			cleanup: [
+				path.join(downloadDir, "ffmpeg-aarch64-apple-darwin.zip"),
+				path.join(downloadDir, "ffmpeg"),
+			],
+		},
+		{
+			name: "ffprobe-aarch64-apple-darwin",
+			platform: "darwin",
+			url: `https://ffmpeg.martin-riedl.de/download/macos/arm64/${versions["ffmpeg-macos-arm64"]}/ffprobe.zip`,
+			sha256:
+				"6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd",
+			src: path.join(downloadDir, "ffprobe-aarch64-apple-darwin.zip"),
+			dest: null,
+			archive: {
+				type: "zip",
+				binSrc: [path.join(downloadDir, "ffprobe")],
+				binDest: [path.join(binDir, "ffprobe-aarch64-apple-darwin")],
+			},
+			cleanup: [
+				path.join(downloadDir, "ffprobe-aarch64-apple-darwin.zip"),
 				path.join(downloadDir, "ffprobe"),
 			],
 		},
@@ -581,6 +610,16 @@ function downloadAndProcess(bin) {
 		);
 	} else {
 		execSync(`curl -L "${bin.url}" -o "${bin.src}"`, { stdio: "inherit" });
+	}
+
+	if (bin.sha256) {
+		const actual = createHash("sha256")
+			.update(fs.readFileSync(bin.src))
+			.digest("hex");
+		if (actual !== bin.sha256) {
+			console.error(`ERROR: Wrong checksum of ${bin.name}: ${actual}`);
+			process.exit(1);
+		}
 	}
 
 	if (bin.archive) {
