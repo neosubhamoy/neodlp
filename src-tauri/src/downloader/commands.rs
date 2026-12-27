@@ -73,11 +73,13 @@ impl Events for TauriEvents {
 /// Builds the manager for the running app. `pool` may be lazy: nothing touches the database until
 /// the first command.
 pub fn new_app_manager(app: AppHandle, launcher: Launcher, pool: SqlitePool) -> AppManager {
+    // Next to the running app, which may be anywhere: also in Downloads or on the disk image.
+    let programs = cfg!(target_os = "macos").then(|| launcher.exe_dir().to_path_buf());
     Manager::new(
         Repo::new(pool),
         SidecarRunner::new(launcher),
         TauriEvents { app },
-        cfg!(target_os = "macos"),
+        programs.as_deref(),
     )
 }
 
