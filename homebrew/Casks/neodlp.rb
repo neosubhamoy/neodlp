@@ -1,9 +1,9 @@
 cask "neodlp" do
   arch arm: "aarch64", intel: "x64"
 
-  version "0.4.5"
-  sha256 arm:   "726e064fa1b19c5d3535135ff1d13a9de59532c00b6f13aa2a9bf4fa3d3b1846",
-         intel: "88d6192d6a6865200750a8d55f12e4b24e308e029af71aa86e659e29ee2d0bb6"
+  version "0.4.6"
+  sha256 arm:   "fb882b262dbc539c4c1f5b31c58c6c2749793d646b033fe4f13fed4aeb206f59",
+         intel: "17fb2992f7c11c745282fe4ea7ee1ad858fd1954647c69bfd3c86881ae544c4b"
 
   url "https://github.com/neosubhamoy/neodlp/releases/download/v#{version}/NeoDLP_#{version}_#{arch}.dmg",
       verified: "github.com/neosubhamoy/neodlp/"

@@ -1,6 +1,6 @@
 pkgbase = neodlp
 	pkgdesc = Modern video/audio downloader based on yt-dlp with browser integration
-	pkgver = 0.4.5
+	pkgver = 0.4.6
 	pkgrel = 1
 	url = https://github.com/neosubhamoy/neodlp
 	install = neodlp.install
@@ -26,9 +26,9 @@ pkgbase = neodlp
 	conflicts = yt-dlp
 	options = !strip
 	options = !emptydirs
-	source_x86_64 = NeoDLP_0.4.5_amd64.deb::https://github.com/neosubhamoy/neodlp/releases/download/v0.4.5/NeoDLP_0.4.5_amd64.deb
-	sha256sums_x86_64 = a187630c9d7b9a15d5a22c3fcc807fe5eb15f7a144366971bbc05d2eebc29406
-	source_aarch64 = NeoDLP_0.4.5_arm64.deb::https://github.com/neosubhamoy/neodlp/releases/download/v0.4.5/NeoDLP_0.4.5_arm64.deb
-	sha256sums_aarch64 = e78a567c6788fa3f3a8ed8c32f0b9dc93a4ed5d13acc1a5fd274ce959467806a
+	source_x86_64 = NeoDLP_0.4.6_amd64.deb::https://github.com/neosubhamoy/neodlp/releases/download/v0.4.6/NeoDLP_0.4.6_amd64.deb
+	sha256sums_x86_64 = 936346dbfe32509d8deaffe2445e4d8b01f6c90627a04c9771db1356793bb9df
+	source_aarch64 = NeoDLP_0.4.6_arm64.deb::https://github.com/neosubhamoy/neodlp/releases/download/v0.4.6/NeoDLP_0.4.6_arm64.deb
+	sha256sums_aarch64 = 9f0384d3084c2fb113efc16338b8926becda2b2c67e78cf0958e48d12f096400
 
 pkgname = neodlp
