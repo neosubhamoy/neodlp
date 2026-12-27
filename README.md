@@ -87,6 +87,9 @@ After installing the extension you can do the following directly from the browse
 | Linux (x86_64 / ARM64) [Native] | Curl-Bash Installer | `curl -sSL https://neodlp.neosubhamoy.com/linux_installer.sh \| bash` |
 | Arch Linux (x86_64 / ARM64) [Native] | AUR | `yay -S neodlp` or `paru -S neodlp` |
 
+> [!NOTE]
+> NeoDLP needs macOS 12 (Monterey) or newer on Macs.
+
 ## Package Testing Status
 
 Though NeoDLP is supported on most platforms but not all packages are tested on all platforms, to save some time (and brain cells) and ship the software as fast as possible! Current test coverage is given below. So, untested packages may have issues, test it yourself and always feel free to report any issue on github.
