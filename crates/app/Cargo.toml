@@ -1,7 +1,7 @@
 [package]
 # Takes over the name `neodlp` once the Tauri app in src-tauri is gone.
 name = "neodlp-app"
-version = "0.4.5"
+version = "0.4.6"
 description = "Modern Video/Audio Downloader based on YT-DLP with Browser Integration"
 authors = ["neosubhamoy <hey@neosubhamoy.com>"]
 edition = "2024"

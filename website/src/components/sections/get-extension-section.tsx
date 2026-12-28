@@ -22,7 +22,7 @@ export default function GetExtensionSection({
 					<p className="text-sm text-muted-foreground">
 						<a
 							className="hover:underline"
-							href="https://github.com/neosubhamoy/neodlp-extension/releases/latest"
+							href="https://github.com/neosubhamoy/neodlp/releases/latest"
 							target="_blank"
 						>
 							✨ Read Changelog

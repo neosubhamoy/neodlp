@@ -1,12 +1,12 @@
 cask "neodlp" do
   arch arm: "aarch64", intel: "x64"
 
-  version "0.4.5"
-  sha256 arm:   "726e064fa1b19c5d3535135ff1d13a9de59532c00b6f13aa2a9bf4fa3d3b1846",
-         intel: "88d6192d6a6865200750a8d55f12e4b24e308e029af71aa86e659e29ee2d0bb6"
+  version "0.4.6"
+  sha256 arm:   "9de3469a80f0abdd52d69952a0ab55246b665b91ecbbc25280ed63f1d597130f",
+         intel: "3ded5313ecd1cd2ce9d469b95735f73783fe9e0f1938f304948cfd73b94d0cbc"
 
-  url "https://github.com/neosubhamoy/neodlp/releases/download/v#{version}/NeoDLP_#{version}_#{arch}.dmg",
-      verified: "github.com/neosubhamoy/neodlp/"
+  # Not the DMG: Homebrew can't open it on macOS 27.2
+  url "https://github.com/neosubhamoy/neodlp/releases/download/v#{version}/NeoDLP_#{arch}.app.tar.gz"
   name "NeoDLP"
   desc "Modern video/audio downloader based on yt-dlp with browser integration"
   homepage "https://neodlp.neosubhamoy.com/"
@@ -16,14 +16,16 @@ cask "neodlp" do
     strategy :github_latest
   end
 
-  depends_on macos: :monterey
   depends_on formula: "aria2"
+  depends_on macos: :monterey
 
   app "NeoDLP.app"
 
   # Remove NeoDLP from macOS quarantine (bypass "damaged file" and "unvarified developer" warnings)
-  postflight do
-    system_command "/usr/bin/xattr", args: ["-r", "-d", "com.apple.quarantine", "/Applications/NeoDLP.app"]
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args:         ["-r", "-d", "com.apple.quarantine", "{{appdir}}/NeoDLP.app"],
+        must_succeed: false
   end
 
   zap trash: [

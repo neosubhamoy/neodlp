@@ -1,11 +1,20 @@
 ### Changelog
 
-- Added native windows arm64 builds by @talynone
-- Discontinued linux appimage builds
-- Added quit-on-close settings toggle
-- Added option to remove download id from filename
-- Fixed inconsistent download progress on high-speed networks by @talynone
-- Disabled self-updater on flatpak
+- Added trimmer (beta) to download only a part of a video
+- Added in-app changelog, shown before you update the app
+- Added option to stop the browser extension server
+- Downloads can now be paused/cancelled while they are being processed
+- Fixed a security issue where any website could connect to the extension server
+- Fixed video and audio not being merged on Apple Silicon Macs without Rosetta
+- Fixed video and audio not being merged on MacOS if the app is not in the Applications folder
+- Fixed deleting a playlist from library also deleting other files if a custom command changed its output folder
+- Fixed app crashing on linux with nvidia proprietary drivers
+- Fixed download progress of aria2 and trimmed downloads
+- Fixed re-encoded videos not resuming after a settings change
+- Unfinished downloads on linux are now kept in `Downloads/NeoDLP/.tempdownloads` instead of `/tmp`
+- yt-dlp no longer updates itself by default on linux (except flatpak), you can turn it on from settings
+- App updates are now only offered if your system supports them
+- MacOS 12 or newer is now required
 - Other minor fixes and improvements
 
 ### Notes
@@ -14,7 +23,7 @@
 > Users are always adviced to complete/cancel all paused downloads before updating to a newer version, otherwise paused downloads may not resume properly and re-start from the begining.
 
 > [!WARNING]
-> Linux users make sure `yt-dlp` and `deno` is not installed in your distro (otherwise you will get package installation conflict). Don't worry, You can still use yt-dlp cli as before (the only difference is that now it will be installed and auto-updated by neodlp, which You can also disable from neodlp settings if you don't want to auto-update yt-dlp) (ignore this if you are installing the Flatpak)
+> Linux users make sure `yt-dlp` and `deno` is not installed in your distro (otherwise you will get package installation conflict). Don't worry, You can still use yt-dlp cli as before (the only difference is that now it will be installed by neodlp, and you can turn on its auto-update from neodlp settings) (ignore this if you are installing the Flatpak)
 
 > This is an Un-Signed Build (Windows doesn't trust this Certificate so, it may flag this as malicious software, in that case, disable Windows SmartScreen and Defender, install it, and then re-enable them)
 
@@ -24,7 +33,7 @@
 
 | yt-dlp (updateable) | ffmpeg | aria2c | deno | bgutil-pot-rs |
 | :---- | :---- | :---- | :---- | :---- |
-| v2026.05.24.234402 (nightly) | v8.0.1 | v1.37.0 | v2.8.0 | v0.8.1 |
+| v2026.12.18.232715 (nightly) | latest (v9.1 on Apple Silicon) | v1.37.0 | v2.9.9 | v0.8.1 |
 
 > ‼️ Linux builds (deb, rpm) does not ships with `ffmpeg` and `aria2c` (though it will be auto installed as a dependency by your package manager, if you are on fedora make sure to [enable rpmfusion free+nonfree repos](https://docs.fedoraproject.org/en-US/quick-docs/rpmfusion-setup/#_enabling_the_rpm_fusion_repositories_using_command_line_utilities) before installing the rpm package)
 

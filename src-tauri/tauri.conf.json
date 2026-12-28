@@ -2,7 +2,7 @@
 	"$schema": "https://schema.tauri.app/config/2",
 	"productName": "NeoDLP",
 	"mainBinaryName": "neodlp",
-	"version": "0.4.5",
+	"version": "0.4.6",
 	"identifier": "com.neosubhamoy.neodlp",
 	"build": {
 		"beforeDevCommand": "npm run dev",
@@ -42,7 +42,7 @@
 		"updater": {
 			"pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNDM0I4ODcyODdGOTM4MDIKUldRQ09QbUhjb2c3UENGY1lFUVdTVWhucmJ4QzdGeW9sU3VHVFlGNWY5anZab2s4SU1rMWFsekMK",
 			"endpoints": [
-				"https://github.com/neosubhamoy/neodlp/releases/latest/download/latest.json"
+				"https://github.com/neosubhamoy/neodlp/releases/latest/download/latest-v2.json"
 			],
 			"windows": {
 				"installMode": "passive"

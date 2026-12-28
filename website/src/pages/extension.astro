@@ -5,20 +5,20 @@ import GetExtensionSection from "@/components/sections/get-extension-section";
 let data = {
 	version: "0.0.0",
 	notes:
-		"### Unable to fetch latest release information\n\nPlease check back later or visit our [GitHub repository](https://github.com/neosubhamoy/neodlp-extension) for the latest releases.",
+		"### Unable to fetch latest release information\n\nPlease check back later or visit our [GitHub repository](https://github.com/neosubhamoy/neodlp) for the latest releases.",
 	browsers: {
 		chrome: {
-			url: "https://github.com/neosubhamoy/neodlp-extension/releases/download/v0.0.0/neodlp-extension-0.0.0-chrome.zip",
+			url: "https://github.com/neosubhamoy/neodlp/releases/download/v0.0.0/neodlp-extension-0.0.0-chrome.zip",
 		},
 		firefox: {
-			url: "https://github.com/neosubhamoy/neodlp-extension/releases/download/v0.0.0/neodlp-extension-0.0.0-firefox.zip",
+			url: "https://github.com/neosubhamoy/neodlp/releases/download/v0.0.0/neodlp-extension-0.0.0-firefox.zip",
 		},
 	},
 };
 
 try {
 	const response = await fetch(
-		"https://github.com/neosubhamoy/neodlp-extension/releases/latest/download/latest.json",
+		"https://github.com/neosubhamoy/neodlp/releases/latest/download/latest-extension.json",
 	);
 	data = await response.json();
 } catch (error) {

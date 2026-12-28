@@ -8,10 +8,13 @@
 //!   shared by the downloader and the helper tools
 
 use neodlp_core::app::Core;
+use neodlp_core::downloader::files::move_partial;
 use neodlp_core::downloader::manager::{LogLevel, MetadataParams, Paths, StartParams};
 use neodlp_core::downloader::repo::DownloadState;
+use neodlp_core::logic::startup::partial_dir;
 use serde::Serialize;
 use serde_json::Value;
+use std::path::PathBuf;
 use tauri::State;
 
 pub const STATE_EVENT: &str = "download://state";
@@ -77,6 +80,20 @@ pub async fn list_download_states(core: State<'_, Core>) -> Result<Vec<DownloadS
 // Async on purpose: it starts background work, which needs the async runtime.
 #[tauri::command]
 pub async fn set_download_paths(core: State<'_, Core>, temp_dir: String, download_dir: String) -> Result<(), String> {
+    // The UI may call this twice in a row at startup. Files must not be moved by both, and nothing may
+    // start before they are where yt-dlp looks for them.
+    static ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = ORDER.lock().await;
+    if cfg!(target_os = "linux") {
+        let new = PathBuf::from(&temp_dir);
+        let moving = move || move_partial(&partial_dir(&std::env::temp_dir()), &new);
+        match tauri::async_runtime::spawn_blocking(moving).await {
+            Ok(Ok(0)) => {}
+            Ok(Ok(count)) => log::info!("Moved {count} unfinished file(s) out of the temporary folder"),
+            Ok(Err(e)) => log::warn!("Could not move all unfinished downloads: {e}"),
+            Err(e) => log::warn!("Could not move unfinished downloads: {e}"),
+        }
+    }
     core.downloads.set_paths(Paths { temp_dir, download_dir });
     Ok(())
 }

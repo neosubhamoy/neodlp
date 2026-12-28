@@ -5661,7 +5661,7 @@ dependencies = [
 
 [[package]]
 name = "neodlp"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "base64 0.23.1",
  "fix-path-env",
@@ -5689,7 +5689,7 @@ dependencies = [
 
 [[package]]
 name = "neodlp-app"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "fix-path-env",
  "futures",
@@ -5714,7 +5714,7 @@ dependencies = [
 
 [[package]]
 name = "neodlp-core"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "base64 0.22.1",
  "directories",

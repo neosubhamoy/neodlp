@@ -2,7 +2,7 @@
 	"name": "neodlp-website",
 	"type": "module",
 	"private": true,
-	"version": "0.4.5",
+	"version": "0.4.6",
 	"description": "Official Website of NeoDLP (Neo Downloader Plus)",
 	"author": "neosubhamoy <hey@neosubhamoy.com>",
 	"license": "MIT",
