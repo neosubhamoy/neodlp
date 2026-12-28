@@ -112,6 +112,7 @@ enum Purpose {
     Search,
     Preview,
     Detection,
+    Integration,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -431,6 +432,22 @@ impl<R: Runner, E: Events> Manager<R, E> {
         // Channels and feeds are no single video, so their first entry is enough to know that.
         args.extend(["--playlist-items", "1", "--socket-timeout", "15"].map(String::from));
         self.inner.fetch_json(args, url, Purpose::Detection).await
+    }
+
+    /// Looks up a video or playlist for another program. The user's own search goes on beside it.
+    pub async fn lookup(&self, url: &str) -> Result<Value, String> {
+        let mut settings = self.inner.repo.load_settings().await.map_err(db_err)?;
+        settings.use_search_delay = false;
+        let request = MetadataRequest {
+            url: url.into(),
+            ..Default::default()
+        };
+        let args = build_metadata_args(&settings, &request, &self.inner.args_context());
+        self.inner.fetch_json(args, url, Purpose::Integration).await
+    }
+
+    pub async fn state(&self, id: &str) -> Result<Option<DownloadState>, String> {
+        self.inner.repo.fetch_by_id(id).await.map_err(db_err)
     }
 
     async fn quick_metadata_args(&self, url: &str) -> Result<Vec<String>, String> {
@@ -2013,6 +2030,32 @@ mod tests {
         let args = &spawned[0].1;
         assert!(args.iter().any(|a| a == "--dump-single-json"));
         assert!(args.iter().any(|a| a == "--no-playlist"));
+    }
+
+    #[tokio::test]
+    async fn another_programs_lookup_leaves_the_users_search_alone() {
+        let h = harness(2).await;
+        set_setting(&h.repo, "use_search_delay", json!(true)).await;
+        set_setting(&h.repo, "prefer_video_over_playlist", json!(false)).await;
+        h.runner
+            .add_metadata("https://x/m", video_json("m1", "Meta"));
+        *h.manager.inner.search_pid.lock().unwrap() = Some(7);
+        assert_eq!(
+            h.manager.lookup("https://x/m").await.unwrap()["title"],
+            "Meta"
+        );
+        assert_eq!(
+            *h.manager.inner.search_pid.lock().unwrap(),
+            Some(7),
+            "the search goes on"
+        );
+        let spawned = h.runner.0.lock().unwrap().spawned.clone();
+        for unwanted in ["--sleep-interval", "--no-playlist"] {
+            assert!(
+                !spawned[0].1.iter().any(|arg| arg == unwanted),
+                "{unwanted}"
+            );
+        }
     }
 
     #[tokio::test]

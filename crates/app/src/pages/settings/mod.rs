@@ -1,5 +1,6 @@
-//! The settings of the app and of the browser extension.
+//! The settings of the app and of its integrations with other programs.
 
+mod access;
 mod appearance;
 mod cards;
 mod commands;
@@ -36,6 +37,7 @@ use crate::ui::tabs::{Tab, Tabs};
 use crate::ui::theme::{UiTheme, primitives::text};
 use crate::widgets::question::question;
 use crate::widgets::vertical_tabs::{VerticalTab, VerticalTabs};
+use access::AccessTab;
 use cards::YtDlpCard;
 use commands::Commands;
 use cookies::Cookies;
@@ -49,12 +51,14 @@ use gpui_kit::{
     relative,
 };
 use info::Info;
+use neodlp_core::integrations::Integration;
 use network::Network;
 use port::Port;
 use potoken::Potoken;
-use state::{AppTab, ExtensionTab, show};
+use rows::panel;
+use state::{AppTab, Server, show};
 
-const EXTENSION: &str = "extension";
+const INTEGRATIONS: &str = "integrations";
 
 const APP_TABS: [VerticalTab<AppTab>; 14] = [
     tab(
@@ -123,19 +127,15 @@ const APP_TABS: [VerticalTab<AppTab>; 14] = [
     tab("tab-info", AppTab::Info, "Info", LucideIcon::Info),
 ];
 
-const EXTENSION_TABS: [VerticalTab<ExtensionTab>; 2] = [
+const INTEGRATION_TABS: [VerticalTab<Server>; 3] = [
     tab(
-        "tab-install",
-        ExtensionTab::Install,
-        "Install",
-        LucideIcon::ArrowDownToLine,
+        "tab-extension",
+        Server::Extension,
+        "Extension",
+        LucideIcon::Puzzle,
     ),
-    tab(
-        "tab-port",
-        ExtensionTab::Port,
-        "Port",
-        LucideIcon::EthernetPort,
-    ),
+    tab("tab-api", Server::Api, "API", LucideIcon::Braces),
+    tab("tab-mcp", Server::Mcp, "MCP", LucideIcon::Bot),
 ];
 
 const fn tab<T: Copy>(
@@ -162,7 +162,9 @@ pub struct SettingsPage {
     potoken: Entity<Potoken>,
     commands: Entity<Commands>,
     info: Entity<Info>,
-    port: Entity<Port>,
+    extension_port: Entity<Port>,
+    api: Entity<AccessTab>,
+    mcp: Entity<AccessTab>,
     reset_dialog: DialogHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -179,7 +181,9 @@ impl SettingsPage {
             potoken: cx.new(|cx| Potoken::new(window, cx)),
             commands: cx.new(|cx| Commands::new(window, cx)),
             info: cx.new(|_| Info::new()),
-            port: cx.new(|cx| Port::new(window, cx)),
+            extension_port: cx.new(|cx| Port::new(Server::Extension, window, cx)),
+            api: cx.new(|cx| AccessTab::new(Integration::Api, window, cx)),
+            mcp: cx.new(|cx| AccessTab::new(Integration::Mcp, window, cx)),
             reset_dialog: DialogHandle::new(false),
             _subscriptions: rows::watch(cx),
         }
@@ -209,26 +213,29 @@ impl SettingsPage {
         let theme = UiTheme::read(cx);
         let view = AppState::get(cx).settings_view;
         let view = view.read(cx);
-        let (card, tabs, shown) = if view.extension {
+        let (card, tabs, shown) = if view.integrations {
             let tabs = VerticalTabs::new(
-                "extension-tabs",
-                "Extension Settings",
-                EXTENSION_TABS,
-                view.extension_tab,
-                |tab, _, cx| show(|view| view.extension_tab = tab, cx),
+                "integration-tabs",
+                "Integrations",
+                INTEGRATION_TABS,
+                view.integration_tab,
+                |tab, _, cx| show(|view| view.integration_tab = tab, cx),
             );
-            let min_height = theme.space(37.5);
-            let shown = match view.extension_tab {
-                ExtensionTab::Install => {
-                    let install = install::install(cx).into_any_element();
-                    beside_tabs(install, 0.9, min_height, theme)
-                }
-                ExtensionTab::Port => {
-                    let port = self.port.clone().into_any_element();
-                    beside_tabs(port, 0.7, min_height, theme)
-                }
+            let tab = match view.integration_tab {
+                Server::Extension => panel(
+                    [
+                        access::extension_server(cx),
+                        install::install(cx),
+                        div().child(self.extension_port.clone()),
+                    ],
+                    cx,
+                )
+                .into_any_element(),
+                Server::Api => self.api.clone().into_any_element(),
+                Server::Mcp => self.mcp.clone().into_any_element(),
             };
-            let card = cards::server_card(cx).into_any_element();
+            let shown = beside_tabs(tab, 0.9, theme.space(50.), theme);
+            let card = cards::integrations_card(cx).into_any_element();
             (card, tabs.into_any_element(), shown)
         } else {
             let tabs = VerticalTabs::new(
@@ -264,15 +271,15 @@ impl SettingsPage {
     }
 
     fn top_tabs(&self, cx: &App) -> Tabs {
-        let extension = AppState::get(cx).settings_view.read(cx).extension;
+        let integrations = AppState::get(cx).settings_view.read(cx).integrations;
         Tabs::new("settings-tabs")
             .aria_label("Settings")
-            .selected(if extension { EXTENSION } else { "app" })
+            .selected(if integrations { INTEGRATIONS } else { "app" })
             .item(Tab::new("tab-app", "app", "Application"))
-            .item(Tab::new("tab-extension", EXTENSION, "Extension"))
+            .item(Tab::new("tab-integrations", INTEGRATIONS, "Integrations"))
             .on_change(|value, _, cx| {
-                let extension = *value == EXTENSION;
-                show(|view| view.extension = extension, cx)
+                let integrations = *value == INTEGRATIONS;
+                show(|view| view.integrations = integrations, cx)
             })
     }
 

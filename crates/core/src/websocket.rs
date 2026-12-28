@@ -1,5 +1,6 @@
-//! The WebSocket server the browser extension talks to (through the `msghost` native-messaging
-//! host). This module owns its lifecycle: it binds the port, accepts connections and drops them
+//! The servers other programs on this computer connect to: the WebSocket server for the browser
+//! extension (through the `msghost` native-messaging host), and those in
+//! [`integrations`](crate::integrations). This module owns their lifecycle: it binds the port, accepts connections and drops them
 //! again on stop, and reports what the listener is actually doing, not what was last asked for.
 //! What a connection does is up to the [`WsHost`].
 
@@ -34,6 +35,8 @@ pub struct WsStatus {
 
 /// The app side of the server: status reporting and what to do with a connection.
 pub trait WsHost: Send + Sync + 'static {
+    /// For the log.
+    fn name(&self) -> &'static str;
     fn status_changed(&self, status: &WsStatus);
     /// Serves one accepted connection. The future is dropped when the server stops.
     fn serve(&self, stream: TcpStream) -> BoxFuture<'static, ()>;
@@ -72,6 +75,12 @@ impl<H: WsHost> WsServer<H> {
         self.snapshot(&state)
     }
 
+    /// Tells the host the status again.
+    pub async fn report(&self) {
+        let state = self.state.lock().await;
+        self.publish(&state);
+    }
+
     /// Brings the server in line with the saved choice; called at launch.
     pub async fn apply(&self) -> WsStatus {
         let mut state = self.state.lock().await;
@@ -99,7 +108,7 @@ impl<H: WsHost> WsServer<H> {
         let mut state = self.state.lock().await;
         state.enabled = false;
         state.error = None;
-        halt(&mut state).await;
+        self.halt(&mut state).await;
         self.publish(&state)
     }
 
@@ -108,7 +117,7 @@ impl<H: WsHost> WsServer<H> {
     pub async fn set_port(&self, port: u16) -> WsStatus {
         let mut state = self.state.lock().await;
         if port != state.port || state.running.is_none() {
-            halt(&mut state).await;
+            self.halt(&mut state).await;
             state.port = port;
             state.error = None;
             if state.enabled && self.supported {
@@ -125,13 +134,22 @@ impl<H: WsHost> WsServer<H> {
                 let task = tokio::spawn(accept_loop(listener, self.host.clone(), stopped));
                 state.running = Some(Running { stop, task });
                 state.error = None;
-                log::info!("Extension WebSocket server listening on port {}", state.port);
+                log::info!("{} listening on port {}", self.host.name(), state.port);
             }
             Err(e) => {
                 let message = format!("Couldn't listen on port {}: {}", state.port, e);
                 log::warn!("{message}");
                 state.error = Some(message);
             }
+        }
+    }
+
+    /// Stops the accept loop and waits for it, so the port is free and connections are gone.
+    async fn halt(&self, state: &mut State) {
+        if let Some(running) = state.running.take() {
+            let _ = running.stop.send(());
+            let _ = running.task.await;
+            log::info!("{} on port {} stopped", self.host.name(), state.port);
         }
     }
 
@@ -149,15 +167,6 @@ impl<H: WsHost> WsServer<H> {
         let status = self.snapshot(state);
         self.host.status_changed(&status);
         status
-    }
-}
-
-/// Stops the accept loop and waits for it, so the port is free and connections are gone.
-async fn halt(state: &mut State) {
-    if let Some(running) = state.running.take() {
-        let _ = running.stop.send(());
-        let _ = running.task.await;
-        log::info!("Extension WebSocket server on port {} stopped", state.port);
     }
 }
 
@@ -191,7 +200,7 @@ async fn accept_loop<H: WsHost>(
                 }
                 // Usually transient (e.g. out of file handles); keep listening.
                 Err(e) => {
-                    log::warn!("Extension WebSocket server couldn't accept a connection: {e}");
+                    log::warn!("{} couldn't accept a connection: {e}", host.name());
                     sleep(Duration::from_millis(100)).await;
                 }
             },
@@ -223,6 +232,10 @@ mod tests {
     }
 
     impl WsHost for FakeHost {
+        fn name(&self) -> &'static str {
+            "Test server"
+        }
+
         fn status_changed(&self, status: &WsStatus) {
             self.statuses.lock().unwrap().push(status.clone());
         }

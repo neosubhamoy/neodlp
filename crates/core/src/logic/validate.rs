@@ -36,7 +36,7 @@ impl Text {
 
 /// A whole number within limits.
 pub struct Number {
-    name: &'static str,
+    pub name: &'static str,
     pub min: u32,
     pub max: u32,
     /// What the limits are called in messages.
@@ -52,16 +52,46 @@ pub const RATE_LIMIT: Number = Number {
     max: 104_857_600,
     limits: ["1024 bytes/s (1 KB/s)", "104857600 bytes/s (100 MB/s)"],
 };
-pub const MIN_SLEEP_INTERVAL: Number =
-    Number { name: "Minimum Sleep Interval", min: 1, max: 3600, limits: SECONDS };
-pub const MAX_SLEEP_INTERVAL: Number =
-    Number { name: "Maximum Sleep Interval", min: 1, max: 3600, limits: SECONDS };
-pub const REQUEST_SLEEP_INTERVAL: Number =
-    Number { name: "Request Sleep Interval", min: 1, max: 3600, limits: SECONDS };
-pub const POT_SERVER_PORT: Number =
-    Number { name: "POT Server Port", min: 4000, max: 5000, limits: ["4000", "5000"] };
-pub const WEBSOCKET_PORT: Number =
-    Number { name: "Websocket Port", min: 50000, max: 60000, limits: ["50000", "60000"] };
+pub const MIN_SLEEP_INTERVAL: Number = Number {
+    name: "Minimum Sleep Interval",
+    min: 1,
+    max: 3600,
+    limits: SECONDS,
+};
+pub const MAX_SLEEP_INTERVAL: Number = Number {
+    name: "Maximum Sleep Interval",
+    min: 1,
+    max: 3600,
+    limits: SECONDS,
+};
+pub const REQUEST_SLEEP_INTERVAL: Number = Number {
+    name: "Request Sleep Interval",
+    min: 1,
+    max: 3600,
+    limits: SECONDS,
+};
+pub const POT_SERVER_PORT: Number = Number {
+    name: "POT Server Port",
+    min: 4000,
+    max: 5000,
+    limits: ["4000", "5000"],
+};
+pub const WEBSOCKET_PORT: Number = Number {
+    name: "Websocket Port",
+    min: 50000,
+    max: 60000,
+    limits: ["50000", "60000"],
+};
+/// Of the HTTP API.
+pub const API_PORT: Number = Number {
+    name: "API Port",
+    ..WEBSOCKET_PORT
+};
+/// Of the MCP server.
+pub const MCP_PORT: Number = Number {
+    name: "MCP Port",
+    ..WEBSOCKET_PORT
+};
 
 impl Number {
     pub fn check(&self, input: &str) -> Result<u32, String> {

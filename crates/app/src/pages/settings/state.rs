@@ -1,9 +1,14 @@
 //! What the settings page shows and is busy with. It outlives the window.
 
+use crate::backend::Reply;
 use crate::settings::{failed, save, save_then, sync_pot};
 use crate::state::{AppState, ToastKind};
 use gpui_kit::{App, Context};
+use neodlp_core::downloader::manager::LogLevel;
+use neodlp_core::integrations::Integration;
 use neodlp_core::links::Browser;
+use neodlp_core::websocket::WsStatus;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AppTab {
@@ -24,28 +29,65 @@ pub enum AppTab {
     Info,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ExtensionTab {
+/// The ways for other programs to use the app. Each has a tab and a server of its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Server {
+    /// The browser extension.
     #[default]
-    Install,
-    Port,
+    Extension,
+    Api,
+    Mcp,
+}
+
+impl Server {
+    pub const ALL: [Self; 3] = [Self::Extension, Self::Api, Self::Mcp];
+
+    /// All but the extension, which has its own protocol.
+    pub fn integration(self) -> Option<Integration> {
+        match self {
+            Self::Extension => None,
+            Self::Api => Some(Integration::Api),
+            Self::Mcp => Some(Integration::Mcp),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.integration()
+            .map_or("Websocket server", Integration::name)
+    }
+
+    /// `None` until it has reported.
+    pub fn status(self, cx: &App) -> Option<&WsStatus> {
+        let tools = cx.global::<AppState>().tools.read(cx);
+        match self.integration() {
+            None => tools.extension_server.as_ref(),
+            Some(integration) => Some(&tools.integrations.get(&integration)?.status),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServerAction {
     Starting,
     Stopping,
+    ChangingPort,
+    RenewingToken,
 }
 
 #[derive(Debug, Default)]
 pub struct SettingsView {
-    /// Shows the browser extension's settings instead of the app's.
-    pub extension: bool,
+    /// Shows the integrations instead of the app's settings.
+    pub integrations: bool,
     pub app_tab: AppTab,
-    pub extension_tab: ExtensionTab,
+    pub integration_tab: Server,
     pub changing_pot_port: bool,
-    pub changing_extension_port: bool,
-    pub server_action: Option<ServerAction>,
+    pub server_actions: HashMap<Server, ServerAction>,
+}
+
+impl SettingsView {
+    pub fn action(&self, server: Server) -> Option<ServerAction> {
+        self.server_actions.get(&server).copied()
+    }
 }
 
 /// Changes what the page shows.
@@ -89,73 +131,123 @@ pub fn change_pot_port(port: u16, cx: &mut App) {
     save_then(move |s| s.downloads.pot_server_port = port, done, cx);
 }
 
-pub fn change_extension_port(port: u16, cx: &mut App) {
-    show(|view| view.changing_extension_port = true, cx);
+/// Does something with a server, during which nothing else can be done with it.
+fn with_server<T: 'static>(
+    server: Server,
+    action: ServerAction,
+    work: Reply<Result<T, String>>,
+    then: impl FnOnce(Result<T, String>, &AppState, &mut App) + 'static,
+    cx: &mut App,
+) {
+    show(
+        |view| {
+            view.server_actions.insert(server, action);
+        },
+        cx,
+    );
     let app = AppState::get(cx);
-    let changing = app.backend.set_extension_port(port);
     cx.spawn(async move |cx| {
-        let result = changing.await;
+        let result = work.await;
         cx.update(|cx| {
-            show(|view| view.changing_extension_port = false, cx);
-            match result {
-                Ok(()) => {
-                    save(move |s| s.websocket_port = port, cx);
-                    app.toast(
-                        ToastKind::Success,
-                        "Websocket port updated",
-                        format!("Websocket port changed to {port}"),
-                        cx,
-                    );
-                }
-                Err(e) => failed(&app, "Failed to change websocket port", e, cx),
-            }
+            show(
+                |view| {
+                    view.server_actions.remove(&server);
+                },
+                cx,
+            );
+            then(result, &app, cx);
         });
     })
     .detach();
 }
 
-pub fn start_server(cx: &mut App) {
-    show(|view| view.server_action = Some(ServerAction::Starting), cx);
-    let app = AppState::get(cx);
-    let starting = app.backend.start_extension_server();
-    cx.spawn(async move |cx| {
-        let result = starting.await;
-        cx.update(|cx| {
-            show(|view| view.server_action = None, cx);
-            match result {
-                Ok(status) => app.toast(
-                    ToastKind::Success,
-                    "Websocket server started",
-                    format!("Websocket server is running on port {}.", status.port),
-                    cx,
-                ),
-                Err(e) => failed(&app, "Failed to start websocket server", e, cx),
+pub fn change_port(server: Server, port: u16, cx: &mut App) {
+    let backend = AppState::get(cx).backend;
+    let (work, titles) = match server.integration() {
+        None => (
+            backend.set_extension_port(port),
+            ["Websocket port updated", "Failed to change websocket port"],
+        ),
+        Some(integration) => (
+            backend.set_integration_port(integration, port),
+            ["Port updated", "Failed to change the port"],
+        ),
+    };
+    let then = move |result, app: &AppState, cx: &mut App| match result {
+        Ok(()) => {
+            // The other servers keep theirs elsewhere.
+            if server == Server::Extension {
+                save(move |s| s.websocket_port = port, cx);
             }
-        });
-    })
-    .detach();
+            let text = match server {
+                Server::Extension => format!("Websocket port changed to {port}"),
+                _ => format!("The {} now uses port {port}", server.name()),
+            };
+            app.toast(ToastKind::Success, titles[0], text, cx);
+        }
+        Err(e) => failed(app, titles[1], e, cx),
+    };
+    with_server(server, ServerAction::ChangingPort, work, then, cx);
 }
 
-pub fn stop_server(cx: &mut App) {
-    show(|view| view.server_action = Some(ServerAction::Stopping), cx);
-    let app = AppState::get(cx);
-    let stopping = app.backend.stop_extension_server();
-    cx.spawn(async move |cx| {
-        let result = stopping.await;
-        cx.update(|cx| {
-            show(|view| view.server_action = None, cx);
-            match result {
-                Ok(()) => app.toast(
-                    ToastKind::Success,
-                    "Websocket server stopped",
-                    "The browser extension can't reach NeoDLP until the server is started again.",
-                    cx,
-                ),
-                Err(e) => failed(&app, "Failed to stop websocket server", e, cx),
+pub fn start_server(server: Server, cx: &mut App) {
+    let backend = AppState::get(cx).backend;
+    let work = match server.integration() {
+        None => backend.start_extension_server(),
+        Some(integration) => backend.start_integration(integration),
+    };
+    let then = move |result: Result<WsStatus, String>, app: &AppState, cx: &mut App| {
+        let name = server.name();
+        match result {
+            Ok(status) => {
+                let text = format!("{name} is running on port {}.", status.port);
+                app.toast(ToastKind::Success, format!("{name} started"), text, cx);
             }
-        });
-    })
-    .detach();
+            Err(e) => server_failed(app, format!("Failed to start {name}"), e, cx),
+        }
+    };
+    with_server(server, ServerAction::Starting, work, then, cx);
+}
+
+pub fn stop_server(server: Server, cx: &mut App) {
+    let backend = AppState::get(cx).backend;
+    let work = match server.integration() {
+        None => backend.stop_extension_server(),
+        Some(integration) => backend.stop_integration(integration),
+    };
+    let then = move |result, app: &AppState, cx: &mut App| {
+        let name = server.name();
+        let who = match server {
+            Server::Extension => "The browser extension",
+            Server::Api => "Other programs",
+            Server::Mcp => "AI agents",
+        };
+        match result {
+            Ok(()) => {
+                let text = format!("{who} can't reach NeoDLP until the server is started again.");
+                app.toast(ToastKind::Success, format!("{name} stopped"), text, cx);
+            }
+            Err(e) => server_failed(app, format!("Failed to stop {name}"), e, cx),
+        }
+    };
+    with_server(server, ServerAction::Stopping, work, then, cx);
+}
+
+fn server_failed(app: &AppState, title: String, error: String, cx: &mut App) {
+    app.log(LogLevel::Error, "NEODLP", format!("{title}: {error}"), cx);
+    app.toast(ToastKind::Error, title, error, cx);
+}
+
+pub fn renew_token(server: Server, integration: Integration, cx: &mut App) {
+    let work = AppState::get(cx).backend.renew_token(integration);
+    let then = |result, app: &AppState, cx: &mut App| match result {
+        Ok(()) => {
+            let text = "Give it to the programs you use. The old one no longer works.";
+            app.toast(ToastKind::Success, "New token created", text, cx);
+        }
+        Err(e) => failed(app, "Failed to save the new token", e, cx),
+    };
+    with_server(server, ServerAction::RenewingToken, work, then, cx);
 }
 
 /// Opens the store of the browser that the extension is for.

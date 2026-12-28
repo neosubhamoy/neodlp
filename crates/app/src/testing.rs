@@ -13,6 +13,7 @@ use image::RgbaImage;
 use neodlp_core::detect::Detected;
 use neodlp_core::downloader::manager::{Paths, StartParams};
 use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
+use neodlp_core::integrations::Integration;
 use neodlp_core::kv::KvPairs;
 use neodlp_core::links::Browser;
 use neodlp_core::logic::media::Media;
@@ -66,7 +67,7 @@ pub struct FakeBackend {
     pub saving: RefCell<Result<(), String>>,
     pub resetting: RefCell<Result<(), String>>,
     pub cleaning: RefCell<Result<usize, String>>,
-    /// The port of the extension server when it can be started.
+    /// The port of the extension server. An error also keeps the integrations from starting.
     pub extension: RefCell<Result<u16, String>>,
     /// What each save changed, such as `max_retries=9 theme="dark"`.
     saved: RefCell<Vec<String>>,
@@ -295,6 +296,34 @@ impl Backend for FakeBackend {
 
     fn set_extension_port(&self, port: u16) -> Reply<Result<(), String>> {
         self.asked(format!("set_extension_port {port}"))
+    }
+
+    fn start_integration(&self, integration: Integration) -> Reply<Result<WsStatus, String>> {
+        self.called(format!("start_integration {integration:?}"));
+        let status = self.extension.borrow().clone().map(|_| WsStatus {
+            running: true,
+            port: integration.default_port(),
+            enabled: true,
+            supported: true,
+            error: None,
+        });
+        after(self.hold_answer.take(), status)
+    }
+
+    fn stop_integration(&self, integration: Integration) -> Reply<Result<(), String>> {
+        self.asked(format!("stop_integration {integration:?}"))
+    }
+
+    fn set_integration_port(
+        &self,
+        integration: Integration,
+        port: u16,
+    ) -> Reply<Result<(), String>> {
+        self.asked(format!("set_integration_port {integration:?} {port}"))
+    }
+
+    fn renew_token(&self, integration: Integration) -> Reply<Result<(), String>> {
+        self.asked(format!("renew_token {integration:?}"))
     }
 
     fn download_paths(&self, chosen: &str) -> Paths {

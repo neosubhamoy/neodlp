@@ -11,13 +11,14 @@ use crate::settings::SettingsState;
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
 use neodlp_core::downloader::manager::{LogLevel, ProgressEvent};
 use neodlp_core::downloader::repo::DownloadState;
+use neodlp_core::integrations::{Access, Integration};
 use neodlp_core::logic::events::{Download, Downloads, Finished};
 use neodlp_core::logic::library::is_ongoing;
 use neodlp_core::tools::pot::PotStatus;
 use neodlp_core::tools::ytdlp::Platform;
 use neodlp_core::updater::Release;
 use neodlp_core::websocket::WsStatus;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 
@@ -239,6 +240,8 @@ pub struct Tools {
     pub pot: PotStatus,
     /// Unknown until the server first reports.
     pub extension_server: Option<WsStatus>,
+    /// The servers for other programs, as far as they have reported.
+    pub integrations: HashMap<Integration, Access>,
     pub ytdlp_version: Option<String>,
     pub updating_ytdlp: bool,
     /// A newer version of the app.

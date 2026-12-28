@@ -3,10 +3,14 @@
 
 use crate::detect::{Detected, Detector};
 use crate::downloader::manager::Manager;
+use crate::downloader::manager::StartParams;
+use crate::downloader::repo::DownloadState;
 use crate::downloader::repo::Repo;
 use crate::downloader::runner::SidecarRunner;
 use crate::events::{channel, EventReceiver, EventSender};
 use crate::extension::Extension;
+use crate::integrations::service::{Operations, Service};
+use crate::integrations::Integrations;
 use crate::kv::{self, KvPairs};
 use crate::migrations::migrate;
 use crate::logic::media::Media;
@@ -18,6 +22,7 @@ use crate::tools::pot::{self, PotServer};
 use crate::tools::register::{copy_files, linux_files, linux_resource_dir, macos_files};
 use crate::tools::ytdlp::{Platform, UpdaterConfig, YtDlp};
 use crate::updater::{install::Next, Updater};
+use futures_util::future::BoxFuture;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -67,6 +72,7 @@ pub struct Core {
     pub pot: PotServer<SidecarRunner, EventSender>,
     pub ytdlp: YtDlp<SidecarRunner, EventSender>,
     pub extension: Extension,
+    pub integrations: Integrations,
     pub repo: Repo,
     pub settings: Store<Settings>,
     pub kv: Store<KvPairs>,
@@ -95,13 +101,25 @@ impl Core {
         let settings = settings::store(pool.clone());
         let kv = kv::store(pool.clone());
         let repo = Repo::new(pool);
+        let downloads = Manager::new(
+            repo.clone(),
+            runner.clone(),
+            events.clone(),
+            programs.as_deref(),
+        );
+        let service = Service::new(ForOthers {
+            downloads: downloads.clone(),
+            repo: repo.clone(),
+            lookups: Arc::new(Detector::for_everything()),
+        });
+        let integrations = Integrations::new(
+            events.clone(),
+            service,
+            paths.config_dir.join("integrations.json"),
+        );
         let core = Self {
-            downloads: Manager::new(
-                repo.clone(),
-                runner.clone(),
-                events.clone(),
-                programs.as_deref(),
-            ),
+            downloads,
+            integrations,
             pot: PotServer::new(
                 runner.clone(),
                 events.clone(),
@@ -124,7 +142,7 @@ impl Core {
     /// The work done once per app start: recover interrupted downloads and bring the PO-token and
     /// extension servers in line with the saved choices.
     pub async fn launch(&self) {
-        tokio::join!(self.extension.apply(), async {
+        tokio::join!(self.extension.apply(), self.integrations.apply(), async {
             self.downloads.recover().await;
             if let Err(e) = self.sync_pot().await {
                 log::warn!("Could not start the POT server at launch: {e}");
@@ -143,9 +161,10 @@ impl Core {
     pub async fn reset_settings(&self) -> Result<(), String> {
         self.settings.reset().await.map_err(|e| e.to_string())?;
         let extension = self.extension.reset().await;
+        let integrations = self.integrations.reset().await;
         // PO tokens are off by default, so this stops the server. It must, whatever went wrong before.
         self.sync_pot().await?;
-        extension.map(|_| ())
+        extension.map(|_| ()).and(integrations)
     }
 
     /// Plays a video that a search has found. `fresh` asks yt-dlp for its streams again, which
@@ -226,6 +245,65 @@ impl Core {
         tokio::task::spawn_blocking(move || copy_files(&resources, &home, &linux_files(flatpak)))
             .await
             .map_err(|e| e.to_string())?
+    }
+}
+
+/// The parts of the app that other programs may use.
+struct ForOthers {
+    downloads: Manager<SidecarRunner, EventSender>,
+    repo: Repo,
+    lookups: Arc<Detector>,
+}
+
+impl Operations for ForOthers {
+    fn lookup(&self, url: &str) -> BoxFuture<'static, Result<Detected, String>> {
+        let (downloads, lookups, url) =
+            (self.downloads.clone(), self.lookups.clone(), url.to_owned());
+        Box::pin(async move { lookups.detect(&url, || downloads.lookup(&url)).await })
+    }
+
+    fn found(&self, id: &str) -> Option<Detected> {
+        self.lookups.get(id)
+    }
+
+    fn settings(&self) -> BoxFuture<'static, Result<DownloadSettings, String>> {
+        let repo = self.repo.clone();
+        Box::pin(async move { repo.load_settings().await.map_err(|e| e.to_string()) })
+    }
+
+    fn downloads(&self) -> BoxFuture<'static, Result<Vec<DownloadState>, String>> {
+        let downloads = self.downloads.clone();
+        Box::pin(async move { downloads.list_states().await })
+    }
+
+    fn download(&self, id: &str) -> BoxFuture<'static, Result<Option<DownloadState>, String>> {
+        let (downloads, id) = (self.downloads.clone(), id.to_owned());
+        Box::pin(async move { downloads.state(&id).await })
+    }
+
+    fn start(&self, params: StartParams) -> BoxFuture<'static, Result<String, String>> {
+        let downloads = self.downloads.clone();
+        Box::pin(async move { downloads.start_download(params).await })
+    }
+
+    fn pause(&self, id: &str) -> BoxFuture<'static, Result<(), String>> {
+        let (downloads, id) = (self.downloads.clone(), id.to_owned());
+        Box::pin(async move { downloads.pause_download(&id).await })
+    }
+
+    fn resume(&self, id: &str) -> BoxFuture<'static, Result<(), String>> {
+        let (downloads, id) = (self.downloads.clone(), id.to_owned());
+        Box::pin(async move { downloads.resume_download(&id).await })
+    }
+
+    fn cancel(&self, id: &str) -> BoxFuture<'static, Result<(), String>> {
+        let (downloads, id) = (self.downloads.clone(), id.to_owned());
+        Box::pin(async move { downloads.cancel_download(&id).await })
+    }
+
+    fn remove(&self, id: &str, delete_files: bool) -> BoxFuture<'static, Result<(), String>> {
+        let (downloads, id) = (self.downloads.clone(), id.to_owned());
+        Box::pin(async move { downloads.remove_download(&id, delete_files).await })
     }
 }
 

@@ -1,10 +1,11 @@
 //! Every control saves the right value under the right key, and shows what is saved.
 
-use super::state::{AppTab, ExtensionTab, show};
+use super::state::{AppTab, Server, show};
 use crate::testing::{click, open_settings, settle, toasts, type_over};
 use futures::channel::oneshot;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{TestAppContext, VisualTestContext};
+use neodlp_core::integrations::{Access, Integration};
 use neodlp_core::settings::{CustomCommand, Settings, Theme};
 use neodlp_core::tools::pot::PotStatus;
 use neodlp_core::websocket::WsStatus;
@@ -609,8 +610,10 @@ fn the_tabs_lead_to_the_settings(cx: &mut TestAppContext) {
     for (tab, shown) in [
         ("tab-appearance", "theme-dark"),
         ("tab-info", "dependencies"),
-        ("tab-extension", "stop-or-start-server"),
-        ("tab-port", "change-extension-port"),
+        ("tab-integrations", "change-extension-port"),
+        ("tab-api", "change-api-port"),
+        ("tab-mcp", "change-mcp-port"),
+        ("tab-extension", "get-chrome"),
         ("tab-app", "dependencies"),
     ] {
         click(tab, cx);
@@ -676,10 +679,10 @@ fn the_dependencies_are_listed_with_their_licenses(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url().as_deref(), Some(license));
 }
 
-fn open_extension(tab: ExtensionTab, cx: &mut VisualTestContext) {
+fn open_integration(tab: Server, cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         let open = |view: &mut super::state::SettingsView| {
-            (view.extension, view.extension_tab) = (true, tab);
+            (view.integrations, view.integration_tab) = (true, tab);
         };
         show(open, cx)
     });
@@ -699,9 +702,9 @@ fn server(running: bool) -> WsStatus {
 #[gpui_kit::test]
 fn the_extension_server_is_started_and_stopped(cx: &mut TestAppContext) {
     let (app, backend, cx) = open_settings(Settings::default(), AppTab::General, cx);
-    open_extension(ExtensionTab::Port, cx);
+    open_integration(Server::Extension, cx);
     assert!(
-        is_disabled("stop-or-start-server", cx),
+        is_disabled("use-extension-server", cx),
         "its state is not known yet"
     );
     let report = |status: WsStatus, cx: &mut VisualTestContext| {
@@ -716,25 +719,25 @@ fn the_extension_server_is_started_and_stopped(cx: &mut TestAppContext) {
     report(server(true), cx);
     let (release, hold) = oneshot::channel();
     *backend.hold_answer.borrow_mut() = Some(hold);
-    click("stop-or-start-server", cx);
+    click("use-extension-server", cx);
     assert_eq!(backend.calls().last().unwrap(), "stop_extension_server");
     // The status can arrive before the answer.
     report(server(false), cx);
-    assert!(is_disabled("stop-or-start-server", cx));
-    cx.update(|window, _| window.find_by_label("Stopping"));
+    assert!(is_disabled("use-extension-server", cx));
+    cx.update(|window, _| window.find_by_label("Extension: Stopping"));
     release.send(()).unwrap();
     settle(cx);
 
-    click("stop-or-start-server", cx);
+    click("use-extension-server", cx);
     assert_eq!(backend.calls().last().unwrap(), "start_extension_server");
     *backend.extension.borrow_mut() = Err("port in use".into());
-    click("stop-or-start-server", cx);
+    click("use-extension-server", cx);
     assert_eq!(
         toasts(&app, cx),
         [
             "Websocket server stopped",
             "Websocket server started",
-            "Failed to start websocket server"
+            "Failed to start Websocket server"
         ]
     );
 }
@@ -742,7 +745,7 @@ fn the_extension_server_is_started_and_stopped(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_extension_port_is_changed_before_it_is_saved(cx: &mut TestAppContext) {
     let (app, backend, cx) = open_settings(Settings::default(), AppTab::General, cx);
-    open_extension(ExtensionTab::Port, cx);
+    open_integration(Server::Extension, cx);
     type_over("Websocket Port", "80", cx);
     assert!(has("extension-port-error", cx));
     *backend.answer.borrow_mut() = Err("in use".into());
@@ -762,7 +765,7 @@ fn the_extension_port_is_changed_before_it_is_saved(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_extension_is_installed_from_the_browsers_store(cx: &mut TestAppContext) {
     let (app, backend, cx) = open_settings(Settings::default(), AppTab::General, cx);
-    open_extension(ExtensionTab::Install, cx);
+    open_integration(Server::Extension, cx);
     for (id, browser, store) in [
         ("get-chrome", "Chrome", "chromewebstore.google.com"),
         ("get-firefox", "Firefox", "addons.mozilla.org"),
@@ -786,4 +789,166 @@ fn the_extension_is_installed_from_the_browsers_store(cx: &mut TestAppContext) {
         (toasts[0].as_str(), toasts[7].as_str()),
         ("Opening link", "Failed to open link")
     );
+}
+
+/// Reports that the API and the MCP server are there, with the tokens `api-token` and `mcp-token`.
+fn report_integrations(app: &crate::state::AppState, running: bool, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        app.tools.update(cx, |tools, cx| {
+            for (integration, token) in [
+                (Integration::Api, "secret-api"),
+                (Integration::Mcp, "secret-mcp"),
+            ] {
+                let status = WsStatus {
+                    port: integration.default_port(),
+                    ..server(running)
+                };
+                let access = Access {
+                    integration,
+                    status,
+                    token: token.into(),
+                };
+                tools.integrations.insert(integration, access);
+            }
+            cx.notify();
+        })
+    });
+    settle(cx);
+}
+
+fn label(id: &'static str, cx: &mut VisualTestContext) -> String {
+    cx.update(|window, _| window.find(id).label().unwrap_or_default().to_string())
+}
+
+fn copied(id: &'static str, cx: &mut VisualTestContext) -> String {
+    click(id, cx);
+    cx.read_from_clipboard().unwrap().text().unwrap()
+}
+
+#[gpui_kit::test]
+fn the_bar_shows_and_the_tabs_switch_every_integration(cx: &mut TestAppContext) {
+    let (app, backend, cx) = open_settings(Settings::default(), AppTab::General, cx);
+    open_integration(Server::Mcp, cx);
+    assert!(
+        is_disabled("use-mcp-server", cx),
+        "its state is not known yet"
+    );
+    open_integration(Server::Api, cx);
+    assert!(is_disabled("use-api-server", cx));
+    report_integrations(&app, false, cx);
+    assert_eq!(label("extension-server-state", cx), "Extension: Starting");
+    assert_eq!(label("api-server-state", cx), "API: Not Running");
+    assert_eq!(
+        label("api-server-status", cx),
+        "NeoDLP API Server is Not Running"
+    );
+    click("use-api-server", cx);
+    assert_eq!(backend.calls().last().unwrap(), "start_integration Api");
+    report_integrations(&app, true, cx);
+    assert_eq!(label("mcp-server-state", cx), "MCP: Running");
+    *backend.answer.borrow_mut() = Err("no".into());
+    open_integration(Server::Mcp, cx);
+    assert_eq!(
+        label("mcp-server-status", cx),
+        "NeoDLP MCP Server is Running on Port 53513"
+    );
+    click("use-mcp-server", cx);
+    assert_eq!(backend.calls().last().unwrap(), "stop_integration Mcp");
+    assert_eq!(
+        toasts(&app, cx),
+        ["HTTP API started", "Failed to stop MCP server"]
+    );
+}
+
+#[gpui_kit::test]
+fn the_token_is_hidden_until_it_is_asked_for(cx: &mut TestAppContext) {
+    let (app, backend, cx) = open_settings(Settings::default(), AppTab::General, cx);
+    report_integrations(&app, true, cx);
+    for (tab, ids, token) in [
+        (
+            Server::Api,
+            [
+                "api-token",
+                "copy-api-token",
+                "show-api-token",
+                "api-example",
+            ],
+            "secret-api",
+        ),
+        (
+            Server::Mcp,
+            [
+                "mcp-token",
+                "copy-mcp-token",
+                "show-mcp-token",
+                "mcp-config",
+            ],
+            "secret-mcp",
+        ),
+    ] {
+        open_integration(tab, cx);
+        assert!(!label(ids[0], cx).contains(token) && !label(ids[3], cx).contains(token));
+        assert_eq!(copied(ids[1], cx), token);
+        click(ids[2], cx);
+        assert_eq!(label(ids[0], cx), token);
+        assert!(label(ids[3], cx).contains(token));
+    }
+    let config = copied("copy-mcp-config", cx);
+    let config: serde_json::Value = serde_json::from_str(&config).unwrap();
+    let ours = &config["mcpServers"]["neodlp"];
+    assert_eq!(ours["url"], "http://127.0.0.1:53513/mcp");
+    assert_eq!(ours["headers"]["Authorization"], "Bearer secret-mcp");
+    let command = copied("copy-mcp-command", cx);
+    assert!(
+        command.ends_with(r#"--header "Authorization: Bearer secret-mcp""#),
+        "{command}"
+    );
+    open_integration(Server::Api, cx);
+    let example = copied("copy-api-example", cx);
+    assert!(
+        example.starts_with("curl http://127.0.0.1:53512/api/v1/downloads")
+            && example.ends_with(r#"-d '{"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}'"#),
+        "{example}"
+    );
+    click("api-guide", cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://neodlp.neosubhamoy.com/docs/integrations/api")
+    );
+
+    click("renew-api-token", cx);
+    click("renew-api-no", cx);
+    assert!(!backend.calls().iter().any(|call| call.starts_with("renew")));
+    click("renew-api-token", cx);
+    click("renew-api-yes", cx);
+    assert_eq!(backend.calls().last().unwrap(), "renew_token Api");
+    assert_eq!(toasts(&app, cx), ["New token created"]);
+}
+
+#[gpui_kit::test]
+fn the_ports_of_the_integrations_are_changed(cx: &mut TestAppContext) {
+    let (app, backend, cx) = open_settings(Settings::default(), AppTab::General, cx);
+    report_integrations(&app, true, cx);
+    for (tab, name, button, call) in [
+        (
+            Server::Api,
+            "API Port",
+            "change-api-port",
+            "set_integration_port Api 50001",
+        ),
+        (
+            Server::Mcp,
+            "MCP Port",
+            "change-mcp-port",
+            "set_integration_port Mcp 50001",
+        ),
+    ] {
+        open_integration(tab, cx);
+        type_over(name, "80", cx);
+        assert!(is_disabled(button, cx));
+        type_over(name, "50001", cx);
+        click(button, cx);
+        assert_eq!(backend.calls().last().unwrap(), call);
+    }
+    assert!(backend.saved().is_empty(), "they aren't in the database");
 }

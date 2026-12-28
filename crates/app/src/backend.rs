@@ -13,6 +13,7 @@ use neodlp_core::downloader::files::move_partial;
 use neodlp_core::downloader::manager::{MetadataParams, Paths, StartParams};
 use neodlp_core::downloader::repo::DownloadState;
 use neodlp_core::images::Thumbnails;
+use neodlp_core::integrations::Integration;
 use neodlp_core::kv::KvPairs;
 use neodlp_core::links::{self, Browser};
 use neodlp_core::logic::media::Media;
@@ -79,6 +80,16 @@ pub trait Backend: 'static {
     fn start_extension_server(&self) -> Reply<Result<WsStatus, String>>;
     fn stop_extension_server(&self) -> Reply<Result<(), String>>;
     fn set_extension_port(&self, port: u16) -> Reply<Result<(), String>>;
+    /// The servers for other programs.
+    fn start_integration(&self, integration: Integration) -> Reply<Result<WsStatus, String>>;
+    fn stop_integration(&self, integration: Integration) -> Reply<Result<(), String>>;
+    fn set_integration_port(
+        &self,
+        integration: Integration,
+        port: u16,
+    ) -> Reply<Result<(), String>>;
+    /// The old token no longer works then.
+    fn renew_token(&self, integration: Integration) -> Reply<Result<(), String>>;
     /// Where downloads go if `chosen` is the `download_dir` setting.
     fn download_paths(&self, chosen: &str) -> Paths;
     /// Deletes partial files and returns how many there were. Refuses while something downloads.
@@ -267,6 +278,30 @@ impl Backend for CoreBackend {
     fn set_extension_port(&self, port: u16) -> Reply<Result<(), String>> {
         let core = self.core.clone();
         self.run(async move { core.extension.set_port(port).await.map(|_| ()) })
+    }
+
+    fn start_integration(&self, integration: Integration) -> Reply<Result<WsStatus, String>> {
+        let core = self.core.clone();
+        self.run(async move { core.integrations.start(integration).await })
+    }
+
+    fn stop_integration(&self, integration: Integration) -> Reply<Result<(), String>> {
+        let core = self.core.clone();
+        self.run(async move { core.integrations.stop(integration).await })
+    }
+
+    fn set_integration_port(
+        &self,
+        integration: Integration,
+        port: u16,
+    ) -> Reply<Result<(), String>> {
+        let core = self.core.clone();
+        self.run(async move { core.integrations.set_port(integration, port).await })
+    }
+
+    fn renew_token(&self, integration: Integration) -> Reply<Result<(), String>> {
+        let core = self.core.clone();
+        self.run(async move { core.integrations.renew_token(integration).await })
     }
 
     fn clean_temporary(&self) -> Reply<Result<usize, String>> {

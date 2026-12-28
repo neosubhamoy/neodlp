@@ -1,5 +1,6 @@
-//! What the browser extension asks about while the user looks at a page with a player. Results are
-//! kept for a while, so that choosing a quality needs no second search.
+//! What the browser extension asks about while the user looks at a page with a player, and other
+//! programs through the integrations. Results are kept for a while, so that choosing a quality
+//! needs no second search.
 
 use crate::logic::media::{Media, MediaKind};
 use serde_json::Value;
@@ -18,6 +19,7 @@ const VALID: Duration = Duration::from_secs(60 * 60);
 const FAILURE_VALID: Duration = Duration::from_secs(60);
 
 const NOTHING: &str = "There is no video to download on this page";
+const NO_RESULTS: &str = "Nothing to download was found there";
 
 /// A page's video, as yt-dlp describes it.
 #[derive(Debug, Clone)]
@@ -42,15 +44,28 @@ impl Entry {
 pub struct Detector {
     entries: Mutex<VecDeque<Entry>>,
     turns: Semaphore,
+    playlists: bool,
 }
 
 impl Default for Detector {
     fn default() -> Self {
-        Self { entries: Mutex::default(), turns: Semaphore::new(AT_ONCE) }
+        Self {
+            entries: Mutex::default(),
+            turns: Semaphore::new(AT_ONCE),
+            playlists: false,
+        }
     }
 }
 
 impl Detector {
+    /// Also accepts playlists.
+    pub fn for_everything() -> Self {
+        Self {
+            playlists: true,
+            ..Self::default()
+        }
+    }
+
     /// `fetch` gets yt-dlp's JSON; it only runs if the answer isn't known.
     pub async fn detect<F: Future<Output = Result<Value, String>>>(
         &self,
@@ -68,10 +83,17 @@ impl Detector {
         let result = fetch().await.and_then(|json| {
             let media = Media::from_json(&json);
             // Which video of a list is playing can't be told.
-            if media.kind != MediaKind::Video || !media.has_results() {
+            if !self.playlists && media.kind != MediaKind::Video {
                 return Err(NOTHING.into());
             }
-            Ok(Detected { id: ulid::Ulid::generate().to_string(), media, json: Arc::new(json) })
+            if !media.has_results() {
+                return Err(if self.playlists { NO_RESULTS } else { NOTHING }.into());
+            }
+            Ok(Detected {
+                id: ulid::Ulid::generate().to_string(),
+                media,
+                json: Arc::new(json),
+            })
         });
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|entry| entry.url != url && entry.is_valid());
@@ -120,6 +142,25 @@ mod tests {
         assert_eq!(chosen.media.id.as_deref(), Some("a"));
         assert_eq!(chosen.json["id"], "a");
         assert!(detector.get("other").is_none());
+    }
+
+    #[tokio::test]
+    async fn other_programs_can_also_look_up_playlists() {
+        let detector = Detector::for_everything();
+        let list = json!({"_type": "playlist", "entries": [video("a"), video("b")]});
+        let found = detector
+            .detect("https://x/list", || async { Ok(list) })
+            .await
+            .unwrap();
+        assert_eq!(
+            (found.media.kind, found.media.entries.len()),
+            (MediaKind::Playlist, 2)
+        );
+        let empty = json!({"_type": "playlist", "entries": []});
+        assert!(detector
+            .detect("https://x/none", || async { Ok(empty) })
+            .await
+            .is_err());
     }
 
     #[tokio::test]

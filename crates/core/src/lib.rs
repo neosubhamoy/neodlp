@@ -8,6 +8,7 @@ pub mod downloader;
 pub mod events;
 pub mod extension;
 pub mod images;
+pub mod integrations;
 pub mod kv;
 pub mod lifetime;
 pub mod links;
@@ -22,3 +23,8 @@ pub mod stored;
 pub mod tools;
 pub mod updater;
 pub mod websocket;
+
+/// All parts of the app are released together with the same version.
+pub fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}

@@ -1,15 +1,13 @@
 use super::field::{Access, FormField, Submitted, form_field, form_row};
-use super::rows::{panel, section, settings, status_line, switch, switch_row, watch};
+use super::rows::{Tone, panel, section, server_line, settings, switch, switch_row, watch};
 use super::state::change_pot_port;
 use crate::settings::{save_then, sync_pot};
 use crate::state::AppState;
 use crate::ui::button::Button;
 use crate::ui::spinner::Spinner;
-use crate::ui::theme::{ThemeMode, UiTheme};
+use crate::ui::theme::UiTheme;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Context, Div, Entity, SharedString, Subscription, TestSupportExt as _, Window, div, rgb,
-};
+use gpui_kit::{App, Context, Entity, Subscription, Window};
 use neodlp_core::logic::validate::POT_SERVER_PORT;
 
 pub struct Potoken {
@@ -64,39 +62,23 @@ fn is_busy(cx: &App) -> bool {
 }
 
 fn server_state(cx: &App) -> impl IntoElement {
-    let app = AppState::get(cx);
-    let pot = &app.tools.read(cx).pot;
-    let dark = UiTheme::read(cx).mode == ThemeMode::Dark;
-    let (state, light_color, dark_color) = if pot.starting {
-        ("Starting", 0xE17100, 0xFE9A00)
+    let pot = &AppState::get(cx).tools.read(cx).pot;
+    let (state, tone) = if pot.starting {
+        ("Starting", Tone::Busy)
     } else if pot.running {
-        ("Running", 0x009966, 0x00BC7D)
+        ("Running", Tone::Good)
     } else {
-        ("Not Running", 0xE7000B, 0xFB2C36)
+        ("Not Running", Tone::Bad)
     };
-    let port = pot
-        .running
-        .then(|| format!("on Port {}", settings(cx).downloads.pot_server_port));
-    let label = ["NeoDLP POT Server is", state]
-        .into_iter()
-        .chain(port.as_deref())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let part = |text: SharedString| div().child(text);
-    let line: Div = status_line(cx);
-    line.id("pot-server-state")
-        .test_support()
-        .aria_label(SharedString::from(label))
-        .flex()
-        .items_center()
-        .gap(UiTheme::read(cx).space(2.))
-        .child(part("NeoDLP POT Server is".into()))
-        .child(part(state.into()).underline().text_color(rgb(if dark {
-            dark_color
-        } else {
-            light_color
-        })))
-        .children(port.map(|port| part(port.into())))
+    let port = pot.running.then(|| settings(cx).downloads.pot_server_port);
+    server_line(
+        "pot-server-state",
+        "NeoDLP POT Server",
+        state,
+        tone,
+        port,
+        cx,
+    )
 }
 
 impl Render for Potoken {

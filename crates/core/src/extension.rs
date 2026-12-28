@@ -38,6 +38,10 @@ struct Host {
 }
 
 impl WsHost for Host {
+    fn name(&self) -> &'static str {
+        "Extension WebSocket server"
+    }
+
     fn status_changed(&self, status: &WsStatus) {
         self.events.send(CoreEvent::WsState(status.clone()));
     }

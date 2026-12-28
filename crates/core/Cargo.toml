@@ -16,6 +16,10 @@ base64 = "0.22"
 directories = "6.0"
 flate2 = "1"
 futures-util = "0.3"
+getrandom = "0.3"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 tokio-tungstenite = "*"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libloading = "0.8"

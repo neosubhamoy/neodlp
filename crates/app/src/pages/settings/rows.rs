@@ -6,12 +6,13 @@ use crate::ui::label::{OnChange, label_for};
 use crate::ui::radio_group::RadioGroup;
 use crate::ui::select::{SelectEvent, SelectItem, SelectState};
 use crate::ui::switch::Switch;
-use crate::ui::theme::{UiTheme, primitives::text};
+use crate::ui::theme::{ThemeMode, UiTheme, primitives::text};
 use crate::ui::toggle_group::ToggleGroupItem;
 use crate::widgets::notice::radio;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, FontWeight, Rgba, SharedString, Subscription, Window, div,
+    App, Context, Div, Entity, FontWeight, Rgba, SharedString, Subscription, TestSupportExt as _,
+    Window, div, rgb,
 };
 use neodlp_core::settings::Settings;
 use std::rc::Rc;
@@ -76,6 +77,56 @@ pub fn status_line(cx: &App) -> Div {
     text::xs(div(), theme)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.colors.muted_foreground)
+}
+
+/// What a colour says about a state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Good,
+    Busy,
+    Off,
+    Bad,
+}
+
+impl Tone {
+    pub fn color(self, theme: &UiTheme) -> Rgba {
+        let dark = theme.mode == ThemeMode::Dark;
+        match self {
+            Tone::Good => rgb(if dark { 0x00BC7D } else { 0x009966 }),
+            Tone::Busy => rgb(if dark { 0xFE9A00 } else { 0xE17100 }),
+            Tone::Off => theme.colors.muted_foreground,
+            Tone::Bad => theme.colors.destructive,
+        }
+    }
+}
+
+/// Says how a server is doing, below its switch.
+pub fn server_line(
+    id: &'static str,
+    name: &'static str,
+    state: &'static str,
+    tone: Tone,
+    port: Option<u16>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = UiTheme::read(cx);
+    let subject = format!("{name} is");
+    let port = port.map(|port| format!("on Port {port}"));
+    let label = [subject.as_str(), state]
+        .into_iter()
+        .chain(port.as_deref())
+        .collect::<Vec<_>>()
+        .join(" ");
+    status_line(cx)
+        .id(id)
+        .test_support()
+        .aria_label(SharedString::from(label))
+        .flex()
+        .items_center()
+        .gap(theme.space(2.))
+        .child(div().child(subject))
+        .child(div().underline().text_color(tone.color(theme)).child(state))
+        .children(port.map(|port| div().child(port)))
 }
 
 pub fn enabled(on: bool) -> &'static str {

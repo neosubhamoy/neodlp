@@ -50,7 +50,7 @@ const problems: Record<
 	},
 	server_off: {
 		title: "Turned off in NeoDLP",
-		text: "Start the extension server in NeoDLP under Settings > Extension.",
+		text: "Turn on the extension server in NeoDLP under Settings > Integrations.",
 	},
 	not_running: {
 		title: "NeoDLP didn't start",

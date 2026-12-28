@@ -47,6 +47,7 @@ use neodlp_app::widgets::pagination_bar::pagination_bar;
 use neodlp_app::widgets::sliding_button::SlidingButton;
 use neodlp_core::detect::Detected;
 use neodlp_core::downloader::manager::{Paths, StartParams};
+use neodlp_core::integrations::Integration;
 use neodlp_core::kv::KvPairs;
 use neodlp_core::links::Browser;
 use neodlp_core::logic::media::{Format, Media};
@@ -161,6 +162,18 @@ impl Backend for Pictures {
         unimplemented!()
     }
     fn stop_extension_server(&self) -> Reply<Result<(), String>> {
+        unimplemented!()
+    }
+    fn start_integration(&self, _: Integration) -> Reply<Result<WsStatus, String>> {
+        unimplemented!()
+    }
+    fn stop_integration(&self, _: Integration) -> Reply<Result<(), String>> {
+        unimplemented!()
+    }
+    fn set_integration_port(&self, _: Integration, _: u16) -> Reply<Result<(), String>> {
+        unimplemented!()
+    }
+    fn renew_token(&self, _: Integration) -> Reply<Result<(), String>> {
         unimplemented!()
     }
     fn set_extension_port(&self, _: u16) -> Reply<Result<(), String>> {

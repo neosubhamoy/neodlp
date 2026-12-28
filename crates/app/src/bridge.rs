@@ -81,6 +81,10 @@ fn apply(events: Vec<CoreEvent>, cx: &mut App) {
                 tools.extension_server = Some(status);
                 cx.notify();
             }),
+            CoreEvent::Integration(access) => app.tools.update(cx, |tools, cx| {
+                tools.integrations.insert(access.integration, access);
+                cx.notify();
+            }),
             CoreEvent::ExtensionRequest { id, request } => {
                 lifecycle::extension_request(id, &request, cx)
             }

@@ -29,6 +29,7 @@ Modern Video/Audio Downloader based on YT-DLP with Browser Integration
 - SponsorBlock support (mark/remove video segments)
 - Aria2 support (for blazing fast downloads)
 - Network controls (proxy, rate limit etc.)
+- HTTP API, MCP Server and Agent Skill (use NeoDLP from your scripts, apps and AI agents)
 - Highly customizable and many more...😉
 
 ## Browser Integration
@@ -40,6 +41,18 @@ After installing the extension you can do the following directly from the browse
 - Quick Search (search current browser address with NeoDLP) (via pressing keyboard shortcut `ALT`+`SHIFT`+`Q`, You can also change this shortcut key combo from browser settings)
 
 - Right Click Context Menu Action (Search with Neo Downloader Plus - Link, Selection, Media Source)
+
+## API, MCP Server and Agent Skill
+
+External apps, scripts and AI agents can use NeoDLP too. Turn on the HTTP API or the MCP server from `Settings > Integrations` (both are off by default, only reachable from your own computer and protected with a token), then follow the guides:
+
+- [HTTP API](https://neodlp.neosubhamoy.com/docs/integrations/api)
+- [MCP Server](https://neodlp.neosubhamoy.com/docs/integrations/mcp) (Claude Code, Codex, Gemini CLI, Cursor, VS Code etc.)
+- [Agent Skill](https://neodlp.neosubhamoy.com/docs/integrations/agent-skill) `npx skills add neosubhamoy/neodlp`
+
+## Documentation
+
+Read the full documentation at [neodlp.neosubhamoy.com/docs](https://neodlp.neosubhamoy.com/docs) (for AI agents: [llms.txt](https://neodlp.neosubhamoy.com/llms.txt))
 
 ## User Interface Overview
 
@@ -124,7 +137,7 @@ Though NeoDLP is supported on most platforms but not all packages are tested on 
 - [x] Add custom command support
 - [x] Add full-playlist/batch download support
 - [ ] Improve browser integration **(ongoing)**
-- [ ] Implement NeoDLP API
+- [x] Implement NeoDLP API
 - [ ] Build web interface
 - [ ] Implement plugin system
 - [ ] Add more cool stuffs 😉

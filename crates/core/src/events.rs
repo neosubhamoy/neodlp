@@ -2,6 +2,7 @@
 
 use crate::downloader::manager::{Events, LogLevel, ProgressEvent};
 use crate::downloader::repo::DownloadState;
+use crate::integrations::Access;
 use crate::tools::pot::PotStatus;
 use crate::tools::ToolEvents;
 use crate::websocket::WsStatus;
@@ -19,6 +20,8 @@ pub enum CoreEvent {
     Log { level: LogLevel, source: String, message: String },
     PotState(PotStatus),
     WsState(WsStatus),
+    /// Of the HTTP API or the MCP server.
+    Integration(Access),
     /// A message from the browser extension. Answer it with `Extension::answer`.
     ExtensionRequest { id: u64, request: Value },
 }

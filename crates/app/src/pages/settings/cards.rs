@@ -1,21 +1,20 @@
-//! The cards above the tabs: yt-dlp and the server for the browser extension.
+//! The cards above the tabs: yt-dlp, and the servers for other programs.
 
-use super::rows::{select, setting_row, settings, watch};
-use super::state::{ServerAction, SettingsView, start_server, stop_server};
+use super::rows::{Tone, select, setting_row, settings, watch};
+use super::state::{Server, ServerAction};
 use crate::lifecycle::update_ytdlp;
 use crate::state::AppState;
-use crate::ui::button::{Button, ButtonVariant};
+use crate::ui::button::Button;
 use crate::ui::card::card;
 use crate::ui::select::{Select, SelectState};
 use crate::ui::spinner::Spinner;
-use crate::ui::theme::{ThemeMode, UiTheme, primitives::text};
+use crate::ui::theme::{UiTheme, primitives::text};
 use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 use crate::widgets::logo::gradient_icon;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, Rgba, SharedString, Subscription, TestSupportExt as _, Window, div,
-    rgb,
+    App, Context, Div, Entity, SharedString, Subscription, TestSupportExt as _, Window, div,
 };
 use neodlp_core::websocket::WsStatus;
 
@@ -140,98 +139,60 @@ impl Render for YtDlpCard {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tone {
-    Good,
-    Busy,
-    Off,
-    Bad,
-}
-
-impl Tone {
-    fn color(self, theme: &UiTheme) -> Rgba {
-        let dark = theme.mode == ThemeMode::Dark;
-        match self {
-            Tone::Good => rgb(if dark { 0x00BC7D } else { 0x009966 }),
-            Tone::Busy => rgb(if dark { 0xFE9A00 } else { 0xE17100 }),
-            Tone::Off => theme.colors.muted_foreground,
-            Tone::Bad => theme.colors.destructive,
-        }
+/// How a server is doing, in a word.
+pub fn server_state(
+    status: Option<&WsStatus>,
+    action: Option<ServerAction>,
+) -> (&'static str, Tone) {
+    let running = status.is_some_and(|status| status.running);
+    match (action, status) {
+        // Before the first report, the app is still starting.
+        (Some(ServerAction::Starting), _) | (_, None) => ("Starting", Tone::Busy),
+        (Some(ServerAction::Stopping), _) => ("Stopping", Tone::Busy),
+        (Some(ServerAction::ChangingPort), _) if running => ("Restarting", Tone::Busy),
+        _ if running => ("Running", Tone::Good),
+        (_, Some(status)) if !status.supported => ("Unavailable", Tone::Off),
+        _ => ("Not Running", Tone::Bad),
     }
 }
 
-fn server_state(status: Option<&WsStatus>, view: &SettingsView) -> (String, Tone) {
-    let running = status.is_some_and(|status| status.running);
-    let (text, tone) = match (view.server_action, status) {
-        (Some(ServerAction::Starting), _) => ("Starting...", Tone::Busy),
-        (Some(ServerAction::Stopping), _) => ("Stopping...", Tone::Busy),
-        _ if view.changing_extension_port && running => ("Restarting...", Tone::Busy),
-        (_, None) => ("Checking...", Tone::Busy),
-        (_, Some(status)) if status.running => {
-            return (format!("Running on Port {}", status.port), Tone::Good);
-        }
-        (_, Some(status)) if !status.supported => ("Unavailable", Tone::Off),
-        (_, Some(status)) if status.error.is_some() => ("Errored", Tone::Bad),
-        _ => ("Stopped", Tone::Bad),
-    };
-    (text.into(), tone)
+/// How each of the servers for other programs is doing. They are switched in their tabs.
+pub fn integrations_card(cx: &App) -> Div {
+    let theme = UiTheme::read(cx);
+    let states = text::xs(div(), theme)
+        .flex()
+        .flex_wrap()
+        .gap_x(theme.space(4.))
+        .children(Server::ALL.map(|server| server_line(server, cx)));
+    let lines = div().child("NeoDLP Integrations").child(states);
+    layout(LucideIcon::Radio, lines, div(), cx)
 }
 
-pub fn server_card(cx: &App) -> Div {
+fn server_line(server: Server, cx: &App) -> impl IntoElement {
     let theme = UiTheme::read(cx);
-    let app = AppState::get(cx);
-    let view = app.settings_view.read(cx);
-    let status = app.tools.read(cx).extension_server.as_ref();
-    let (text, tone) = server_state(status, view);
+    let (name, id) = match server {
+        Server::Extension => ("Extension", "extension-server-state"),
+        Server::Api => ("API", "api-server-state"),
+        Server::Mcp => ("MCP", "mcp-server-state"),
+    };
+    let status = server.status(cx);
+    let action = AppState::get(cx).settings_view.read(cx).action(server);
+    let (state, tone) = server_state(status, action);
     let color = tone.color(theme);
     let error = status.and_then(|status| status.error.clone());
-    let state = text::xs(div(), theme)
-        .id("extension-server-state")
+    // Colours alone don't tell everyone enough.
+    let hint = SharedString::from(error.unwrap_or_else(|| state.into()));
+    div()
+        .id(id)
         .test_support()
-        .aria_label(SharedString::from(text.clone()))
+        .aria_label(SharedString::from(format!("{name}: {state}")))
         .flex()
         .items_center()
         .gap(theme.space(1.5))
         .text_color(color)
         .child(div().size(theme.space(1.5)).rounded_full().bg(color))
-        .child(text)
-        .when_some(error, |state, error| {
-            state.anchored_tooltip(move |_, cx| text_tooltip(error.clone().into(), cx))
-        });
-    let action = view.server_action;
-    let busy = action.is_some() || view.changing_extension_port;
-    let running = status.is_some_and(|status| status.running);
-    let supported = status.is_some_and(|status| status.supported);
-    // Only one of them at a time. An action keeps its button, even if the server is quicker to
-    // report its new state than to answer.
-    let stop = match action {
-        Some(action) => action == ServerAction::Stopping,
-        None => running,
-    };
-    let button = Button::new("stop-or-start-server");
-    let button = match (stop, action.is_some()) {
-        (true, true) => working(button, "Stopping", theme.colors.destructive),
-        (true, false) => button.icon(LucideIcon::Square).label("Stop"),
-        (false, true) => working(button, "Starting", theme.colors.primary_foreground),
-        (false, false) => button.icon(LucideIcon::Play).label("Start"),
-    };
-    let button = if stop {
-        button
-            .variant(ButtonVariant::Destructive)
-            .disabled(busy)
-            .on_click(|_, _, cx| stop_server(cx))
-    } else {
-        button
-            .disabled(busy || !supported)
-            .on_click(|_, _, cx| start_server(cx))
-    };
-    let lines = div().child("Extension Websocket Server").child(state);
-    layout(LucideIcon::Radio, lines, div().child(button), cx)
-}
-
-fn working(button: Button, text: &'static str, color: Rgba) -> Button {
-    let spinner = Spinner::new("server-action").color(color);
-    button.aria_label(text).child(spinner).child(text)
+        .child(name)
+        .anchored_tooltip(move |_, cx| text_tooltip(hint.clone(), cx))
 }
 
 #[cfg(test)]
@@ -247,21 +208,22 @@ mod tests {
             supported,
             error: error.map(Into::into),
         };
-        let mut view = SettingsView::default();
-        let text =
-            |status: Option<WsStatus>, view: &SettingsView| server_state(status.as_ref(), view).0;
-        assert_eq!(text(None, &view), "Checking...");
+        let text = |status: Option<WsStatus>, action| server_state(status.as_ref(), action).0;
+        let up = || Some(status(true, true, None));
+        let down = || Some(status(false, true, None));
+        assert_eq!(text(None, None), "Starting");
+        assert_eq!(text(up(), None), "Running");
+        assert_eq!(text(down(), None), "Not Running");
+        assert_eq!(text(Some(status(false, false, None)), None), "Unavailable");
         assert_eq!(
-            text(Some(status(true, true, None)), &view),
-            "Running on Port 53511"
+            text(Some(status(false, true, Some("e"))), None),
+            "Not Running"
         );
-        assert_eq!(text(Some(status(false, true, None)), &view), "Stopped");
-        assert_eq!(text(Some(status(false, false, None)), &view), "Unavailable");
-        assert_eq!(text(Some(status(false, true, Some("e"))), &view), "Errored");
-        view.changing_extension_port = true;
-        assert_eq!(text(Some(status(true, true, None)), &view), "Restarting...");
-        assert_eq!(text(Some(status(false, true, None)), &view), "Stopped");
-        view.server_action = Some(ServerAction::Starting);
-        assert_eq!(text(Some(status(true, true, None)), &view), "Starting...");
+        let moving = Some(ServerAction::ChangingPort);
+        assert_eq!(text(up(), moving), "Restarting");
+        assert_eq!(text(down(), moving), "Not Running");
+        assert_eq!(text(up(), Some(ServerAction::Starting)), "Starting");
+        let renewing = Some(ServerAction::RenewingToken);
+        assert_eq!(text(up(), renewing), "Running");
     }
 }
