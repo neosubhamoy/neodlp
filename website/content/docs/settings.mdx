@@ -1,0 +1,125 @@
+---
+title: Settings
+description: Every setting of NeoDLP, with its default.
+---
+
+Changes are saved immediately and count for downloads that you start afterwards. **Reset** at the top right brings all defaults back.
+
+<Screenshot name="settings" alt="The general settings, with yt-dlp in the card above them" />
+
+## yt-dlp
+
+The card at the top of the application settings shows the version of yt-dlp.
+
+| Setting         | Default                                    | Effect                                                           |
+| --------------- | ------------------------------------------ | ---------------------------------------------------------------- |
+| Update          |                                            | Updates yt-dlp now. Do this first if a website stopped working   |
+| Auto Update     | On, except for DEB, RPM, AUR and AppImage  | Updates it when NeoDLP starts. On Linux this asks for your password |
+| Update channel  | Nightly                                    | **Nightly** gets fixes for websites sooner than **Stable**       |
+
+## General
+
+| Setting                     | Default | Effect                                                                                                  |
+| --------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| Max Parallel Downloads      | 2       | How many downloads run at once, up to 5                                                                 |
+| Prefer Video Over Playlist  | On      | Takes only the video if an address has a video and a playlist                                           |
+| Strict Downloadablity Check | Off     | Checks every format during the search, and hides those that don't work. Searches take longer             |
+| Max Retries                 | 5       | How often a failed part is tried again, up to 100                                                       |
+| Preview Quality             | Best    | The largest size of [previews](/docs/trimming#previews)                                                 |
+| Quit on Close               | Off     | Quits when you close the window, instead of going on in the system tray                                 |
+| Aria2                       | Off     | Downloads with aria2, which can be faster if a website limits the speed. [Install it](/docs/installation#optional-programs) first on macOS |
+
+## Appearance
+
+| Setting      | Default |
+| ------------ | ------- |
+| Theme        | System  |
+| Color Scheme | Default |
+
+<Screenshot name="appearance" alt="The themes and color schemes" />
+
+## Filesystem
+
+| Setting                   | Default                                       | Effect                                                                              |
+| ------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Download Folder           | `NeoDLP` in your downloads                    | Where files are saved                                                               |
+| Temporary Download Folder |                                               | **Clean** deletes the parts of unfinished downloads. Paused ones then start again   |
+| Filename Template         | `%(title\|Untitled)s_%(resolution\|unknown)s` | The name of files, with [yt-dlp's fields](https://github.com/yt-dlp/yt-dlp#output-template) |
+| Unique Filenames          | On                                            | Adds the id of the download to the name, so that no file replaces another           |
+| Windows Compatibility     | On                                            | Leaves out characters that Windows doesn't allow in names                           |
+| Force ASCII Only          | On                                            | Uses only simple letters, and underscores for spaces. Turn it off to keep names in other scripts |
+
+<Callout>
+	Finish paused downloads before you change how files are named. Otherwise they can start from the beginning.
+</Callout>
+
+## Formats
+
+| Setting                | Default | Effect                                                                                              |
+| ---------------------- | ------- | --------------------------------------------------------------------------------------------------- |
+| Video Format           | Auto    | MP4, WEBM or MKV for all videos. See [Choosing an Output Format](/docs/formats#choosing-an-output-format) |
+| Audio Format           | Auto    | M4A, OPUS or MP3 for all audio files                                                                |
+| Always Re-Encode Video | Off     | Converts videos to the most compatible codecs of the chosen format, which takes much longer         |
+
+## Embedding
+
+All of these are off by default. They exist for video and audio each.
+
+| Setting         | Effect                                           |
+| --------------- | ------------------------------------------------ |
+| Embed Metadata  | Writes the title, channel and chapters into the file |
+| Embed Thumbnail | Uses the thumbnail as the cover of the file      |
+
+## Network
+
+| Setting                 | Default             | Effect                                                                                       |
+| ----------------------- | ------------------- | -------------------------------------------------------------------------------------------- |
+| Proxy                   | Off                 | Sends everything through an HTTP, HTTPS or SOCKS proxy. See [Blocked Videos](/docs/restricted-videos#videos-blocked-in-your-country) |
+| Rate Limit              | Off, 1048576 bytes/s | The highest speed of each download, not of all together                                     |
+| Force Internet Protocol | Off                 | Uses only IPv4 or only IPv6                                                                  |
+
+## Cookies
+
+Off by default. Uses the login of your browser, or a file with cookies. See [Videos That Need an Account](/docs/restricted-videos#videos-that-need-an-account).
+
+## Sponsorblock
+
+Off by default. [SponsorBlock](https://sponsor.ajay.app) knows the sponsored parts, intros and outros of YouTube videos, which its users report. **Remove Segments** cuts them out of the file, and **Mark Segments** makes chapters of them. **Default** uses the usual categories, or choose your own.
+
+## Delay
+
+| Setting                | Default              | Effect                                                             |
+| ---------------------- | -------------------- | ------------------------------------------------------------------ |
+| Use Delay in Downloads | On                   | Waits before each video, so that websites don't block you          |
+| Use Delay in Search    | Off                  | Also waits during searches                                         |
+| Mode                   | Auto                 | **Auto** waits longer for long playlists. With **Custom** you set the times |
+| Sleep intervals        | 10 to 20 s, and 1 s  | For **Custom**: between videos, and between requests               |
+| Delay Playlist Only    | On                   | Doesn't wait for single videos                                     |
+
+## Potoken
+
+| Setting           | Default | Effect                                                                                     |
+| ----------------- | ------- | ------------------------------------------------------------------------------------------ |
+| Use PO Token      | Off     | Proves to YouTube that NeoDLP isn't a bot. See [Private and Blocked Videos](/docs/restricted-videos) |
+| Disable Innertube | Off     | Another way to make tokens, in case the usual one doesn't work                             |
+| POT Server Port   | 4416    | Of the server that makes the tokens, between 4000 and 5000                                 |
+
+## Notifications
+
+Off by default. When they are on, choose between updates of NeoDLP and finished downloads.
+
+## Commands
+
+Off by default. See [Custom Commands](/docs/custom-commands).
+
+## Debug
+
+| Setting         | Default | Effect                                                       |
+| --------------- | ------- | ------------------------------------------------------------ |
+| Debug Mode      | Off     | Shows more in the [logs](/docs/troubleshooting#reading-the-logs) |
+| Verbose Logging | On      | With the debug mode: everything that yt-dlp tells            |
+| Log Progress    | Off     | With the debug mode: also every change of the progress       |
+
+## Integrations
+
+See [Integrations](/docs/integrations). **Reset** also turns off the HTTP API and the MCP server. Their tokens stay the same.

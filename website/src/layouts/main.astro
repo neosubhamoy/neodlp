@@ -40,7 +40,8 @@ const { title, description } = Astro.props;
 <script is:inline>
 	function setDarkMode(document) {
 		const getThemePreference = () => {
-			if (typeof localStorage !== 'undefined' && localStorage.getItem('theme')) {
+			// The documentation can also be set to follow the system.
+			if (typeof localStorage !== 'undefined' && localStorage.getItem('theme') && localStorage.getItem('theme') !== 'system') {
 				return localStorage.getItem('theme');
 			}
 			return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'theme-light';

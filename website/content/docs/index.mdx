@@ -1,0 +1,50 @@
+---
+title: Introduction
+description: NeoDLP is a free desktop app that downloads video and audio from thousands of websites.
+---
+
+You paste the address of a page, choose a quality and press **Start Download**. NeoDLP does the rest with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org), which it brings along or has your system install.
+
+<Screenshot name="downloader" alt="The downloader with a video that was found and its formats" />
+
+<Cards>
+	<Card href="/docs/installation" title="Installation">
+		Windows, macOS and Linux.
+	</Card>
+	<Card href="/docs/quick-start" title="Quick Start">
+		Your first download.
+	</Card>
+	<Card href="/docs/integrations/extension" title="Browser Extension">
+		A download button on videos in web pages.
+	</Card>
+	<Card href="/docs/integrations/mcp" title="AI Agents">
+		Let an agent download for you.
+	</Card>
+	<Card href="/docs/integrations/api" title="HTTP API">
+		Use NeoDLP from scripts and other apps.
+	</Card>
+	<Card href="/docs/troubleshooting" title="Troubleshooting">
+		When a download fails.
+	</Card>
+</Cards>
+
+## Supported Websites
+
+NeoDLP downloads from every website that yt-dlp knows, which are more than a thousand. See the [list of supported sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md). A website that isn't on it can still work: search for the page to find out.
+
+## Documentation for AI Agents
+
+Every page is available as Markdown: add `.md` to its address, or use **Copy Markdown** at its top.
+
+| File                                 | Content                   |
+| ------------------------------------ | ------------------------- |
+| [`/llms.txt`](/llms.txt)             | An index of all pages     |
+| [`/llms-full.txt`](/llms-full.txt)   | All pages in one file     |
+| [`/docs/integrations/mcp.md`](/docs/integrations/mcp.md) | A single page as Markdown |
+
+<Callout type="warn" title="Only download what you may">
+	Websites have terms of use, and most videos are protected by copyright. Download content that you own or
+	have permission for. You are responsible for what you download.
+</Callout>
+
+The screenshots show [open movies](https://studio.blender.org/films/) by the Blender Foundation and Blender Studio, which are free to share under a Creative Commons licence.

@@ -1,0 +1,23 @@
+{
+	"title": "NeoDLP",
+	"pages": [
+		"index",
+		"installation",
+		"quick-start",
+		"---Guides---",
+		"formats",
+		"playlists",
+		"trimming",
+		"library",
+		"restricted-videos",
+		"custom-commands",
+		"---Integrations---",
+		"...integrations",
+		"---Reference---",
+		"settings",
+		"files",
+		"---Help---",
+		"troubleshooting",
+		"faq"
+	]
+}

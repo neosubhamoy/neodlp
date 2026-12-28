@@ -1,0 +1,50 @@
+---
+title: Troubleshooting
+description: What to do if a search or a download fails.
+---
+
+## Start Here
+
+Most problems come from a website that has changed. These steps solve them in many cases:
+
+1. Update yt-dlp in the card at the top of the [settings](/docs/settings#yt-dlp), with the **Nightly** channel.
+2. Open the page in your browser. If the video doesn't play there without logging in, see [Private and Blocked Videos](/docs/restricted-videos).
+3. Try again. Press **Retry** in the library for a failed download.
+4. Turn off custom commands, the proxy and aria2, in case one of them is the cause.
+
+## Searches
+
+| Problem                         | What to do                                                                                          |
+| ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Oops! No results found          | Check the address and your connection. The [website may not be supported](/docs#supported-websites) |
+| A search takes very long        | Long playlists take minutes. Turn off **Strict Downloadablity Check** and **Use Delay in Search**   |
+| Only a few formats are listed   | Update yt-dlp. On YouTube, turn on [PO tokens](/docs/restricted-videos)                             |
+| A playlist shows only one video | See [A Video Inside a Playlist](/docs/playlists#a-video-inside-a-playlist)                          |
+
+## Downloads
+
+| Problem                          | What to do                                                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------------------- |
+| HTTP Error 403 or 429            | The website blocks you. See [Private and Blocked Videos](/docs/restricted-videos)                  |
+| It is slow                       | Turn on **Aria2** and turn off **Rate Limit** in the [settings](/docs/settings)                    |
+| The video has no sound           | You chose a format from **Video (no audio)**. Use **Auto** or [Combine](/docs/formats#combine)     |
+| The file doesn't play            | Try [VLC](https://www.videolan.org/vlc/) or mpv, or turn on **Always Re-Encode Video** and download it again |
+| Letters are missing in the name  | Turn off [Force ASCII Only](/docs/settings#filesystem)                                             |
+
+## The App
+
+| Problem                                | What to do                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------- |
+| The window is gone, but it still runs  | Open it from the system tray, or start NeoDLP again                                   |
+| macOS says that NeoDLP is damaged      | See [macOS](/docs/installation#macos)                                                 |
+| Conflicts with yt-dlp or deno on Linux | See [Linux](/docs/installation#linux)                                                 |
+| The browser extension doesn't connect  | See [Browser Extension](/docs/integrations/extension#problems)                        |
+| Something is missing in the Flatpak    | See [Limits of Flatpak and AppImage](/docs/installation#limits-of-flatpak-and-appimage) |
+
+## Reading the Logs
+
+The button with the prompt sign at the top right opens the logs of this session, newest first. The line that starts with `ERROR` usually names the reason. Turn on [Debug Mode](/docs/settings#debug) and try again if it says too little.
+
+## Reporting a Problem
+
+[Create an issue on GitHub](https://github.com/neosubhamoy/neodlp/issues/new?template=bug_report.md) or write to [support@neodlp.neosubhamoy.com](mailto:support@neodlp.neosubhamoy.com). Include the address of the page, your system, the version of NeoDLP and the logs. Remove addresses and passwords that you don't want others to see.

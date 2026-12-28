@@ -1,0 +1,194 @@
+---
+title: HTTP API
+description: Look up videos and control downloads from scripts and other apps.
+---
+
+<Steps>
+<Step>
+
+### Turn It On
+
+Open **Settings > Integrations > API** in NeoDLP and turn on **Enable HTTP API**.
+
+</Step>
+<Step>
+
+### Get the Token
+
+Copy the token from the same tab. Keep it out of files that others can see:
+
+```bash
+export NEODLP_API_TOKEN="neodlp_..."
+```
+
+</Step>
+<Step>
+
+### Start a Download
+
+```bash tab="curl"
+curl http://127.0.0.1:53512/api/v1/downloads \
+  -H "Authorization: Bearer $NEODLP_API_TOKEN" \
+  -d '{"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw", "quality": "720p"}'
+```
+
+```python tab="Python"
+import json
+import os
+import urllib.request
+
+request = urllib.request.Request(
+    "http://127.0.0.1:53512/api/v1/downloads",
+    data=json.dumps({"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw", "quality": "720p"}).encode(),
+    headers={"Authorization": f"Bearer {os.environ['NEODLP_API_TOKEN']}"},
+)
+with urllib.request.urlopen(request) as response:
+    print(json.load(response)["id"])
+```
+
+```js tab="JavaScript"
+const response = await fetch("http://127.0.0.1:53512/api/v1/downloads", {
+	method: "POST",
+	headers: { Authorization: `Bearer ${process.env.NEODLP_API_TOKEN}` },
+	body: JSON.stringify({ url: "https://www.youtube.com/watch?v=jNQXAC9IVRw", quality: "720p" }),
+});
+console.log((await response.json()).id);
+```
+
+</Step>
+</Steps>
+
+## Endpoints
+
+All paths are below `http://127.0.0.1:53512/api/v1`. Bodies and answers are JSON.
+
+| Request                       | Effect                                                   |
+| ----------------------------- | -------------------------------------------------------- |
+| `GET /status`                 | The version of NeoDLP and how many downloads there are   |
+| `POST /lookup`                | What a page offers, without downloading it               |
+| `POST /downloads`             | Starts a download                                        |
+| `GET /downloads`              | Lists downloads, newest first                            |
+| `GET /downloads/{id}`         | One download with its progress                           |
+| `POST /downloads/{id}/pause`  | Pauses a running or queued download                      |
+| `POST /downloads/{id}/resume` | Resumes a paused download, or tries a failed one again   |
+| `POST /downloads/{id}/cancel` | Stops an unfinished download and removes it from the list |
+| `DELETE /downloads/{id}`      | Removes a completed download from the list               |
+| `GET /openapi.json`           | An OpenAPI 3.1 description. Needs no token               |
+
+## Starting a Download
+
+```json
+{
+	"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+	"quality": "1080p",
+	"subtitles": ["en"]
+}
+```
+
+| Field             | Value                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| `url`             | The address of the page. Leave it out if you use `lookup_id`                                        |
+| `lookup_id`       | From an earlier [lookup](#looking-up-a-page), so that the page isn't looked up twice                |
+| `quality`         | `best` (the default), `audio`, or the largest height such as `1080p`                                |
+| `format_id`       | A format from a lookup, instead of `quality`                                                        |
+| `output_format`   | `mp4`, `webm` or `mkv` for video. `m4a`, `opus` or `mp3` for audio                                  |
+| `subtitles`       | Language codes from a lookup                                                                        |
+| `playlist_items`  | Positions in a playlist, such as `[1, 2, 5]`. All of them if left out                               |
+| `embed_metadata`  | `true` or `false`. The user's settings decide if left out                                           |
+| `embed_thumbnail` | `true` or `false`. The user's settings decide if left out                                           |
+| `trim`            | Only a part of a video, in seconds: `{"start": 10, "end": 25.5}`. It can [start earlier](/docs/trimming) |
+
+The answer has the status 201 and the new [download](#following-a-download). With a `url` it takes some seconds, as the page is looked up first.
+
+A format whose kind is `video_only` has no sound. Join it with one or more audio formats: `"format_id": "137+140"`.
+
+## Looking Up a Page
+
+```bash
+curl http://127.0.0.1:53512/api/v1/lookup \
+  -H "Authorization: Bearer $NEODLP_API_TOKEN" \
+  -d '{"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}'
+```
+
+```json title="Response (shortened)"
+{
+	"lookup_id": "01MAYVQ5JKKB260WX76QWNRYBC",
+	"kind": "video",
+	"title": "Me at the zoo",
+	"duration_seconds": 19,
+	"best": { "id": "...", "kind": "video", "resolution": "320x240" },
+	"formats": [{ "id": "...", "title": "...", "kind": "audio", "extension": "m4a", "estimated_bytes": 310000 }],
+	"subtitles": [{ "code": "en", "name": "English" }]
+}
+```
+
+A playlist has `"kind": "playlist"`, and `items` with their `position` instead of formats. A `lookup_id` is valid for an hour.
+
+## Following a Download
+
+Ask for the download every few seconds until its status is `completed` or `errored`:
+
+```bash
+curl http://127.0.0.1:53512/api/v1/downloads/01MAYVQ5JNA2RD9XE0HTRKZZ8A \
+  -H "Authorization: Bearer $NEODLP_API_TOKEN"
+```
+
+```json title="Response (shortened)"
+{
+	"id": "01MAYVQ5JNA2RD9XE0HTRKZZ8A",
+	"status": "downloading",
+	"title": "Me at the zoo",
+	"progress_percent": 42.5,
+	"speed_bytes_per_second": 2400000,
+	"eta_seconds": 3,
+	"file_path": null,
+	"error": null
+}
+```
+
+| Status                    | Meaning                                       |
+| ------------------------- | --------------------------------------------- |
+| `queued`                  | It waits for other downloads                  |
+| `starting`, `downloading` | It is running                                 |
+| `paused`                  | It waits until it is resumed                  |
+| `errored`                 | It failed. `error` can say why                |
+| `completed`               | The file is at `file_path`                    |
+
+`GET /downloads` accepts `status`, `limit` (50 if left out, 500 at most) and `offset`, and answers with `downloads` and the `total` number.
+
+Pausing, resuming and canceling answer with 202 right away, and the status changes shortly after.
+
+## Deleting Files
+
+`DELETE /downloads/{id}` leaves the file where it is. Add `?delete_files=true` to delete it as well, which can't be undone.
+
+## Errors
+
+```json title="Response"
+{
+	"error": {
+		"code": "wrong_state",
+		"message": "..."
+	}
+}
+```
+
+Use `code` in programs, as messages can change.
+
+| HTTP status | `code`                                   | Meaning                                                             |
+| ----------- | ---------------------------------------- | ------------------------------------------------------------------- |
+| 400         | `invalid_request`                        | A field is wrong, or there is no such field                         |
+| 401         | `unauthorized`                           | The token is missing or wrong                                       |
+| 403         | `forbidden_origin`, `forbidden_host`     | A web page sent it, or it wasn't sent to `127.0.0.1` or `localhost` |
+| 404         | `not_found`, `unknown_endpoint`          | There is no such download or path                                   |
+| 405         | `wrong_method`                           | The path exists, but not with this method                           |
+| 409         | `wrong_state`                            | Such as pausing a completed download                                |
+| 409         | `custom_commands`                        | [Custom commands](/docs/custom-commands) are on in the settings     |
+| 410         | `lookup_expired`                         | Look the page up again                                              |
+| 413         | `too_large`                              | The body is larger than 256 KB                                      |
+| 422         | `nothing_found`                          | The page has nothing to download, or couldn't be reached            |
+| 500, 502    | `internal`, `start_failed`               | Something went wrong in NeoDLP. Its logs have more                  |
+
+## Browser Extensions
+
+Your own extension can use the API from its background script or popup. It needs the host permission `http://127.0.0.1/*`. Let users paste the token into its options, and never put a token into the code. Requests from content scripts are refused, as they come from the web page.

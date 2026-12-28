@@ -26,6 +26,10 @@ export default function Navbar() {
 			name: "Extension",
 			link: "/extension",
 		},
+		{
+			name: "Docs",
+			link: "/docs",
+		},
 	];
 	const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 

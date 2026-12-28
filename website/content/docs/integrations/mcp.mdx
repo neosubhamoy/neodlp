@@ -1,0 +1,149 @@
+---
+title: MCP Server
+description: Let AI agents look up and download videos with NeoDLP.
+---
+
+NeoDLP has a server for the [Model Context Protocol](https://modelcontextprotocol.io), which AI agents use to work with other programs. You can then ask your agent for things like "Download the sound of this talk" or "Which of my downloads failed?".
+
+<Steps>
+<Step>
+
+### Turn It On
+
+Open **Settings > Integrations > MCP** in NeoDLP and turn on **Enable MCP Server**.
+
+</Step>
+<Step>
+
+### Connect Your Agent
+
+The same tab has the command for Claude Code and a configuration for other agents, with your token in it. Copy the one you need, or see below for your agent.
+
+</Step>
+<Step>
+
+### Try It
+
+Ask your agent: "Which downloads do I have in NeoDLP?"
+
+</Step>
+</Steps>
+
+## Agents
+
+The agent has to run on the same computer as NeoDLP. Agents in the cloud can't reach it.
+
+Replace `neodlp_...` with your token. Where the examples use `NEODLP_MCP_TOKEN`, set it as an environment variable for the agent, so that the token isn't in the file.
+
+### Claude Code
+
+```bash
+claude mcp add --transport http neodlp http://127.0.0.1:53513/mcp \
+  --header "Authorization: Bearer neodlp_..."
+```
+
+Add `--scope user` to have it in all your projects.
+
+### Codex
+
+```toml title="~/.codex/config.toml"
+[mcp_servers.neodlp]
+url = "http://127.0.0.1:53513/mcp"
+bearer_token_env_var = "NEODLP_MCP_TOKEN"
+```
+
+### Gemini CLI
+
+```bash
+gemini mcp add --scope user --transport http \
+  --header "Authorization: Bearer neodlp_..." \
+  neodlp http://127.0.0.1:53513/mcp
+```
+
+### Cursor
+
+```json title="~/.cursor/mcp.json"
+{
+	"mcpServers": {
+		"neodlp": {
+			"url": "http://127.0.0.1:53513/mcp",
+			"headers": { "Authorization": "Bearer ${env:NEODLP_MCP_TOKEN}" }
+		}
+	}
+}
+```
+
+### Visual Studio Code
+
+```json title="~/.copilot/mcp-config.json"
+{
+	"mcpServers": {
+		"neodlp": {
+			"type": "http",
+			"url": "http://127.0.0.1:53513/mcp",
+			"headers": { "Authorization": "Bearer ${NEODLP_MCP_TOKEN}" },
+			"tools": ["*"]
+		}
+	}
+}
+```
+
+### Claude Desktop
+
+It starts its local servers itself, so [mcp-remote](https://github.com/punkpeye/mcp-remote) connects it to NeoDLP. This needs [Node.js](https://nodejs.org). Open the file with **Settings > Developer > Edit Config**:
+
+```json title="claude_desktop_config.json"
+{
+	"mcpServers": {
+		"neodlp": {
+			"command": "npx",
+			"args": [
+				"-y",
+				"mcp-remote",
+				"http://127.0.0.1:53513/mcp",
+				"--header",
+				"Authorization:${AUTH_HEADER}"
+			],
+			"env": { "AUTH_HEADER": "Bearer neodlp_..." }
+		}
+	}
+}
+```
+
+### Other Agents
+
+Any agent that supports MCP over HTTP ("Streamable HTTP") with a header works:
+
+| Setting   | Value                                  |
+| --------- | -------------------------------------- |
+| Transport | HTTP                                   |
+| Address   | `http://127.0.0.1:53513/mcp`           |
+| Header    | `Authorization: Bearer neodlp_...`     |
+
+## Tools
+
+| Tool              | Effect                                                                         |
+| ----------------- | ------------------------------------------------------------------------------ |
+| `lookup`          | Shows the formats, subtitles or playlist items of a page                       |
+| `start_download`  | Starts a download                                                              |
+| `list_downloads`  | Lists downloads with their progress                                            |
+| `get_download`    | Shows one download, and where its file is                                      |
+| `pause_download`  | Pauses a download                                                              |
+| `resume_download` | Resumes a download, or tries a failed one again                                |
+| `cancel_download` | Stops an unfinished download and removes it from the list                      |
+| `remove_download` | Removes a completed download from the list, and deletes its files if asked to   |
+
+They take the same values as the [HTTP API](/docs/integrations/api#starting-a-download).
+
+<Callout type="warn" title="Check before you allow">
+	Agents make mistakes, and a web page can contain text that misleads them. Let your agent ask you before it uses
+	`cancel_download` and `remove_download`.
+</Callout>
+
+## Problems
+
+| What happens                                 | What to do                                                                                      |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| The agent can't connect                      | NeoDLP has to be running, and **Enable MCP Server** has to be on in its settings                |
+| 401 or "unauthorized"                        | Copy the token again. The MCP server and the HTTP API have different ones                       |
+| "Custom commands are turned on"              | Turn off [custom commands](/docs/custom-commands), or start the download in the app             |

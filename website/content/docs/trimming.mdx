@@ -1,0 +1,37 @@
+---
+title: Trimming and Previews
+description: Download only a part of a video, and watch it before you download it.
+---
+
+The button with the scissors in the bottom bar opens the **Trimmer**. It is available for single videos whose length is known.
+
+Move the two ends of the slider, or type the times in seconds, and press **Start Download** afterwards. Only that part is downloaded. In a wide window, the library marks the file as **TRIMMED**.
+
+<Screenshot name="trimmer" alt="The trimmer with a preview and a chosen part" />
+
+<Callout>
+	The file can start some seconds earlier than you chose, as a video can only be cut at certain points. If that
+	bothers you, try an MP4 or M4A format instead of WEBM: they often have more of these points.
+</Callout>
+
+## Previews
+
+The trimmer plays the video from the website, so that you can find the right moment.
+
+| Key                                | Effect                   |
+| ---------------------------------- | ------------------------ |
+| <kbd>Space</kbd>                   | Play or pause            |
+| <kbd>←</kbd> <kbd>→</kbd>          | Go back or forward 10 s  |
+| <kbd>↑</kbd> <kbd>↓</kbd>          | Change the volume        |
+| <kbd>F</kbd>                       | Fullscreen               |
+
+If it loads slowly, choose a smaller size in [Preview Quality](/docs/settings#general). This doesn't change the quality of the download.
+
+### Preview Unavailable
+
+| Message                                              | Meaning                                                                        |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Previews need mpv's library (libmpv), which was not found | Install [mpv's library](/docs/installation#optional-programs), and restart NeoDLP |
+| There is no stream that can be previewed             | The website has no format that can be played. You can still download the video |
+
+Trimming works without a preview.

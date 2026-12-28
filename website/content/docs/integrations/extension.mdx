@@ -1,0 +1,59 @@
+---
+title: Browser Extension
+description: Download videos directly from web pages in Chrome, Firefox and browsers made from them.
+---
+
+Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/neo-downloader-plus/mehopeailfjmiloiiohgicphlcgpompf), which also works for Edge, Brave, Opera and Vivaldi, or from [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/neo-downloader-plus) for Firefox and Zen. NeoDLP has to be installed as well.
+
+The Flatpak and the AppImage of NeoDLP don't work with the extension, as browsers can't start them.
+
+## Download Button on Videos
+
+<Steps>
+<Step>
+
+### Turn It On
+
+Open the extension's popup and press the power button. Your browser asks for access to all websites, which is needed to find players in them.
+
+</Step>
+<Step>
+
+### Choose a Quality
+
+After a video was visible for a few seconds, a button appears at the top right of its player. Press it for the list of formats. NeoDLP is started in the background if it isn't running.
+
+</Step>
+<Step>
+
+### Confirm
+
+NeoDLP shows the video and your choice. Press **Download**.
+
+</Step>
+</Steps>
+
+Press the power button again to turn it off.
+
+### Privacy
+
+While the button is on, the address of a page on which you have seen a player for some seconds goes to NeoDLP on your computer. NeoDLP then asks that website for the formats. Nothing is sent to anybody else.
+
+## Searching from the Browser
+
+| Way                                                       | Searches for                                |
+| --------------------------------------------------------- | ------------------------------------------- |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Q</kbd>              | The page you are on                         |
+| **Search This Page** in the popup                         | The page you are on                         |
+| Right click > **Search with Neo Downloader Plus**         | The page, link, video or text you clicked on |
+
+You can change the shortcut in your browser, such as at `chrome://extensions/shortcuts`.
+
+## Problems
+
+| Message in the popup        | What to do                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------------- |
+| NeoDLP isn't installed      | [Install NeoDLP](/docs/installation), and start it once so that browsers can find it |
+| NeoDLP is too old           | Update NeoDLP to 1.0.0 or newer                                                     |
+| Turned off in NeoDLP        | Turn on **Enable Extension Server** under **Settings > Integrations > Extension** |
+| NeoDLP didn't start         | Open NeoDLP yourself, and try again                                                 |

@@ -1,0 +1,89 @@
+---
+title: Installation
+description: Install NeoDLP on Windows, macOS or Linux.
+---
+
+A package manager is the simplest way, as it also installs what NeoDLP needs. All packages are on the [download page](/download).
+
+## Windows
+
+Windows 10 (version 1809) or newer, on x64 or ARM64.
+
+```bash
+winget install neosubhamoy.neodlp --source winget
+```
+
+If you use the installer from the download page instead, NeoDLP also needs the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist):
+
+```bash
+winget install Microsoft.VCRedist.2015+.x64
+```
+
+## macOS
+
+macOS 12 (Monterey) or newer, on Apple Silicon or Intel.
+
+```bash tab="Homebrew"
+brew install neosubhamoy/tap/neodlp
+```
+
+```bash tab="Script"
+curl -sSL https://neodlp.neosubhamoy.com/macos_installer.sh | bash
+```
+
+<Callout type="warn" title="&quot;NeoDLP is damaged&quot;">
+	macOS shows this for apps that were downloaded with a browser and aren't signed by Apple. Install NeoDLP with
+	Homebrew or the script, or remove the mark from the app:
+
+	```bash
+	xattr -r -d com.apple.quarantine /Applications/NeoDLP.app
+	```
+</Callout>
+
+## Linux
+
+On x86_64 or ARM64. The script installs the DEB or RPM package that fits your distribution.
+
+```bash tab="Script"
+curl -sSL https://neodlp.neosubhamoy.com/linux_installer.sh | bash
+```
+
+```bash tab="Arch Linux (AUR)"
+yay -S neodlp
+```
+
+```bash tab="Flatpak"
+flatpak install flathub com.neosubhamoy.neodlp
+```
+
+If you install the RPM package on Fedora yourself, [enable RPM Fusion](https://docs.fedoraproject.org/en-US/quick-docs/rpmfusion-setup/) first, for FFmpeg.
+
+<Callout type="warn" title="Remove yt-dlp and deno first">
+	The DEB, RPM and AUR packages contain `yt-dlp` and `deno`, so they conflict with your distribution's packages of
+	the same name. You can still use both in a terminal afterwards.
+</Callout>
+
+### Limits of Flatpak and AppImage
+
+| Feature                                | DEB, RPM, AUR | AppImage | Flatpak |
+| -------------------------------------- | :-----------: | :------: | :-----: |
+| Browser extension                      |      Yes      |    No    |   No    |
+| Cookies from your browser              |      Yes      |   Yes    |   No    |
+| Changing the download folder           |      Yes      |   Yes    |   No    |
+| Desktop notifications, start on log-in |      Yes      |   Yes    |   No    |
+| [HTTP API](/docs/integrations/api) and [MCP server](/docs/integrations/mcp) | Yes | Yes | Yes |
+
+**Settings > Application > Info > Health Check** shows whether your installation has limits.
+
+## Optional Programs
+
+| Program        | Used for                                      | How to get it                                                                  |
+| -------------- | --------------------------------------------- | ------------------------------------------------------------------------------ |
+| mpv's library  | [Previews](/docs/trimming#previews) on Linux  | Your package manager: `libmpv2`, `mpv-libs` or `mpv`. Included on Windows and macOS |
+| aria2          | [Faster downloads](/docs/settings#general) on macOS | `brew install aria2`. Included elsewhere, or installed by your package manager |
+
+## Updates
+
+On Windows and macOS, NeoDLP tells you about a new version in its sidebar, and installs it when you press **Update Now**. On Linux, update it the way you installed it.
+
+yt-dlp has its own updates, as websites change often. See [yt-dlp](/docs/settings#yt-dlp).

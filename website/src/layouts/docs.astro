@@ -1,0 +1,62 @@
+---
+import "@/styles/global.css";
+import { ClientRouter } from "astro:transitions";
+
+interface Props {
+	title: string;
+	description?: string;
+	markdownUrl: string;
+}
+
+const { title, description, markdownUrl } = Astro.props;
+---
+
+<html lang="en" transition:animate="none">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="generator" content={Astro.generator} />
+		{description && <meta name="description" content={description} />}
+		<link rel="icon" type="image/svg+xml" href="/neodlp.svg" />
+		<link rel="sitemap" href="/sitemap-index.xml" />
+		<link rel="canonical" href={new URL(Astro.url.pathname.replace(/(.)\/$/, "$1"), Astro.site)} />
+		<link rel="alternate" type="text/markdown" href={markdownUrl} />
+		<title>{title} - NeoDLP Docs</title>
+		<script is:inline>
+			{
+			// The other pages of the website call the light theme by another name.
+			if (localStorage.getItem("theme") === "theme-light") {
+				localStorage.setItem("theme", "light");
+			}
+			// Before anything is shown, so that a dark page doesn't flash or load light pictures.
+			const theme = localStorage.getItem("theme") ?? "system";
+			const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+			document.documentElement.classList.toggle(
+				"dark",
+				theme === "dark" || (theme === "system" && dark),
+			);
+			}
+		</script>
+		<ClientRouter />
+		<!-- Google tag (gtag.js) -->
+		<script async src="https://www.googletagmanager.com/gtag/js?id=G-NF56ZG492B"></script>
+		<script is:inline>
+			// @ts-nocheck
+			window.dataLayer = window.dataLayer || [];
+			function gtag(){dataLayer.push(arguments);}
+			gtag('js', new Date());
+			gtag('config', 'G-NF56ZG492B');
+		</script>
+	</head>
+	<body class="flex min-h-screen flex-col">
+		<slot />
+	</body>
+</html>
+
+<script>
+	// A new page comes without the theme that was set on the current one.
+	document.addEventListener("astro:before-swap", (event) => {
+		const dark = document.documentElement.classList.contains("dark");
+		event.newDocument.documentElement.classList.toggle("dark", dark);
+	});
+</script>

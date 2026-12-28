@@ -1,0 +1,42 @@
+---
+title: Custom Commands
+description: Give yt-dlp your own options.
+---
+
+If the settings don't have what you need, you can write yt-dlp's options yourself.
+
+<Steps>
+<Step>
+
+### Turn Custom Commands On
+
+Open **Settings > Application > Commands** and turn on **Use Custom Commands**. Most other settings have no effect from then on.
+
+</Step>
+<Step>
+
+### Add a Template
+
+Write the options without `yt-dlp` in front, and give the template a name:
+
+```text
+--embed-metadata --embed-chapters --write-description
+```
+
+</Step>
+<Step>
+
+### Choose It for a Download
+
+Search for a video. In the bottom bar, open the button with the sliders and choose the template below **Run Custom Command**.
+
+</Step>
+</Steps>
+
+NeoDLP already passes the address, the folder and the name of the file, the formats, the subtitles and the items of a playlist, so leave these out. All options are in [yt-dlp's documentation](https://github.com/yt-dlp/yt-dlp#usage-and-options).
+
+<Callout type="warn" title="Only use commands that you understand">
+	Options like `--exec` run other programs on your computer. Don't paste commands from people you don't trust.
+</Callout>
+
+While custom commands are on, the [HTTP API](/docs/integrations/api) and the [MCP server](/docs/integrations/mcp) can't start downloads.

@@ -1,0 +1,28 @@
+---
+title: Agent Skill
+description: Teach your AI agent how to use NeoDLP well.
+---
+
+A skill is a text that an agent reads when it needs it. NeoDLP's skill explains how to pick a quality, handle playlists and wait for downloads. It works with the [MCP server](/docs/integrations/mcp), and without it for agents that can run commands, over the [HTTP API](/docs/integrations/api).
+
+```bash
+npx skills add neosubhamoy/neodlp
+```
+
+This asks which agents to install it for, such as Claude Code, Codex or Cursor. It installs it for the current project. Add `--global` for all of them.
+
+## Using It Without MCP
+
+Turn on **Enable HTTP API** under **Settings > Integrations > API**, and give your agent the token in an environment variable:
+
+```bash
+export NEODLP_API_TOKEN="neodlp_..."
+```
+
+## Installing It by Hand
+
+Copy the folder [`skills/neodlp`](https://github.com/neosubhamoy/neodlp/tree/main/skills/neodlp) to where your agent looks for skills, such as `~/.claude/skills/neodlp` for Claude Code.
+
+## Documentation for Agents
+
+Agents can read this documentation as Markdown, starting from [`/llms.txt`](/llms.txt).

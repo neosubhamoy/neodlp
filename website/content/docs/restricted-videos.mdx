@@ -1,0 +1,37 @@
+---
+title: Private and Blocked Videos
+description: What to do if a website wants you to log in, blocks you, or isn't available in your country.
+---
+
+## Videos That Need an Account
+
+NeoDLP can use the cookies of your browser, so that a website treats it as you. Log in to the website in your browser, then open **Settings > Application > Cookies**, turn on cookies and choose the browser.
+
+Firefox works best. Chrome and browsers made from it protect their cookies on Windows, which often keeps NeoDLP from reading them. Export them to a text file in the Netscape format with a browser extension then, and choose **Import from Text File**.
+
+<Callout type="warn" title="Your account can be blocked">
+	Websites may limit or ban accounts that download a lot. Only turn cookies on for videos that need them. A cookies file
+	gives access to your account, so never share it.
+</Callout>
+
+## "Sign in to confirm you're not a bot"
+
+YouTube shows this if it doesn't trust your connection. Try these in order:
+
+1. [Update yt-dlp](/docs/settings#yt-dlp), and try again after some time.
+2. Turn on **Settings > Application > Potoken > Use PO Token**. NeoDLP then proves to YouTube that it isn't a bot, with a small server that it runs on your computer.
+3. Use cookies, as above.
+
+## Too Many Requests
+
+Websites answer with "HTTP Error 429" if you ask too often. Wait some hours. Then turn on **Settings > Application > Delay**, which makes NeoDLP wait between downloads and also between searches if you want.
+
+## Videos Blocked in Your Country
+
+Turn on **Settings > Application > Network > Use Proxy**, and enter a proxy in a country where the video is available:
+
+```text
+http://user:password@proxy.example.com:8080
+```
+
+`socks5://` addresses work as well. Searches, downloads and previews all use the proxy.

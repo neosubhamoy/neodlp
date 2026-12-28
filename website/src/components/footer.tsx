@@ -63,6 +63,12 @@ export default function Footer() {
 					<h5 className="font-semibold mb-2">Sources</h5>
 					<a
 						className="text-sm text-muted-foreground hover:underline"
+						href="/docs"
+					>
+						Documentation
+					</a>
+					<a
+						className="text-sm text-muted-foreground hover:underline"
 						href="https://github.com/neosubhamoy/neodlp"
 						target="_blank"
 					>

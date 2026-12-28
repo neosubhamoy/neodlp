@@ -1,0 +1,39 @@
+---
+import type { GetStaticPaths, InferGetStaticPropsType } from "astro";
+import { Docs } from "@/components/docs/docs";
+import DocsLayout from "@/layouts/docs.astro";
+import { source } from "@/lib/source";
+
+export const prerender = true;
+
+export const getStaticPaths = (() =>
+	source.getPages().map((page) => ({
+		params: { slug: page.slugs.join("/") || undefined },
+		props: { page },
+	}))) satisfies GetStaticPaths;
+
+type Props = InferGetStaticPropsType<typeof getStaticPaths>;
+
+const { page } = Astro.props;
+const { title, description } = page.data;
+const { body: Content, toc } = await page.data.load();
+const tree = await source.serializePageTree(source.getPageTree());
+const markdownUrl = `${page.url}.md`;
+---
+
+<DocsLayout title={title} description={description} markdownUrl={markdownUrl}>
+	<Docs
+		client:load
+		transition:persist="docs"
+		pathname={Astro.url.pathname}
+		params={Astro.params}
+		tree={tree}
+		title={title}
+		description={description}
+		toc={toc}
+		markdownUrl={markdownUrl}
+		file={page.path}
+	>
+		<Content />
+	</Docs>
+</DocsLayout>

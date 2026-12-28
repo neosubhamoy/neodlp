@@ -11,6 +11,7 @@ on:
       - 'packaging/**'
       - 'pot-server/**'
       - 'extension/**'
+      - 'website/**'
       - 'flatpak/**'
       - 'src-tauri/icons/**'
       - 'src-tauri/installer/**'
@@ -62,6 +63,29 @@ jobs:
           npm test
           npm run build
           npm run build:firefox
+
+  website:
+    name: Website
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - name: 🚚 Checkout repository
+        uses: actions/checkout@v7
+
+      - name: 📦 Setup node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: 🧪 Build with the documentation
+        run: |
+          npm ci
+          npm run build
 
   tests:
     name: Tests (${{ matrix.runner }})

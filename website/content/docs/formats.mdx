@@ -1,0 +1,54 @@
+---
+title: Formats
+description: Choose the quality, the sound, the subtitles and the type of the file.
+---
+
+After a search, NeoDLP lists what the website offers. Many websites keep the picture and the sound of a video apart, so there are two ways to choose.
+
+## Selective
+
+Pick one entry from the list.
+
+| Section              | What it has                                                          |
+| -------------------- | -------------------------------------------------------------------- |
+| **Suggested**        | **Auto**: the best video with the best sound                         |
+| **Quality Presets**  | On YouTube, sizes that come with the sound that fits them            |
+| **Audio**            | Only the sound                                                       |
+| **Video (no audio)** | Only the picture. Use [Combine](#combine) to add sound               |
+| **Video**            | Formats that have a picture and sound already                        |
+
+Which sections there are depends on the website.
+
+<Screenshot name="downloader" alt="The formats of a video in the Selective tab" />
+
+## Combine
+
+Pick a video and one or more audio formats yourself, to get a certain size with sound or a film in two languages. It is available if the website has separate formats for both.
+
+A file with several audio formats has a track for each, which you can switch between in your player.
+
+<Screenshot name="combine" alt="A video and an audio format chosen in the Combine tab" />
+
+## Subtitles
+
+Choose languages below **Subtitle Languages**, and they become part of the video file. Those marked **[auto-generated]** were made by a machine. Automatic and uploaded subtitles can't be mixed in one download.
+
+## Configurations
+
+The button with the sliders in the bottom bar changes settings for this download only:
+
+| Option               | Effect                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------ |
+| **Output Format**    | MP4, WEBM or MKV for a video, and M4A, OPUS or MP3 for sound                         |
+| **Sponsorblock Mode** | Removes or marks [sponsored parts](/docs/settings#sponsorblock)                     |
+| **Embedding Options** | Puts the title, chapters and the thumbnail into the file                            |
+
+**Follow Settings** uses what you chose in the [settings](/docs/settings).
+
+<Screenshot name="options" alt="The configurations of a single download" />
+
+### Choosing an Output Format
+
+Leave it on **Auto** unless you need a certain type. The file is then in the format that the website has, and nothing is lost.
+
+If you choose another one, NeoDLP moves the picture and the sound into a file of that type without converting them, which is quick. Some old players and editors don't know the codecs inside. Turn on [Always Re-Encode Video](/docs/settings#formats) for them. That takes much longer.

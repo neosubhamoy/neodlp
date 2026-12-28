@@ -1,0 +1,31 @@
+---
+title: Overview
+description: Use NeoDLP from your browser, your scripts and your AI agents.
+---
+
+| Integration                                   | For                                    | At first | Port  |
+| --------------------------------------------- | -------------------------------------- | -------- | ----- |
+| [Browser Extension](/docs/integrations/extension) | Downloading from web pages         | On       | 53511 |
+| [HTTP API](/docs/integrations/api)            | Scripts, apps and your own extensions  | Off      | 53512 |
+| [MCP Server](/docs/integrations/mcp)          | AI agents such as Claude Code          | Off      | 53513 |
+
+Open **Settings > Integrations** to use them. The bar at the top shows them in green if they run and in red if not. Each has a tab with a switch to turn it on or off, and its port.
+
+<Screenshot name="integrations" alt="The MCP tab of the integration settings" />
+
+NeoDLP has to be running for all of them. It can stay in the system tray with its window closed.
+
+## Security
+
+The HTTP API and the MCP server are made so that only programs you chose can use them:
+
+- They only accept connections from your own computer.
+- Every request needs a token. Each server has its own, which is made on your computer.
+- Web pages can't use them, even with the token. Browser extensions can.
+- They can't change settings, run other programs or give yt-dlp options of their own.
+
+Whoever has a token can start downloads, see what you downloaded, and delete downloaded files. If one may have leaked, press **New Token**: the old one stops working immediately.
+
+## Port Already in Use
+
+If a server doesn't start, its tab shows why. Usually another program uses its port. Choose another one between 50000 and 60000 at the bottom of its tab, and change it in the programs that use the server too.
