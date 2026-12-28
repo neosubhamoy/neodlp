@@ -28,6 +28,7 @@ import tarfile
 import threading
 import time
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 ID = "com.neosubhamoy.neodlp"
@@ -216,7 +217,8 @@ def tables():
     if not DATABASE.exists():
         return 0
     try:
-        with open_database() as database:
+        # A connection's own `with` doesn't close it, and Windows can't delete files that are open.
+        with closing(open_database()) as database:
             return database.execute("SELECT count(*) FROM sqlite_master WHERE name = 'downloads'").fetchone()[0]
     except sqlite3.Error:
         return 0
