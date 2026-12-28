@@ -81,7 +81,9 @@ fn apply(events: Vec<CoreEvent>, cx: &mut App) {
                 tools.extension_server = Some(status);
                 cx.notify();
             }),
-            CoreEvent::ExtensionRequest(request) => lifecycle::extension_request(&request, cx),
+            CoreEvent::ExtensionRequest { id, request } => {
+                lifecycle::extension_request(id, &request, cx)
+            }
         }
     }
 }

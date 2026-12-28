@@ -75,6 +75,52 @@ impl VideoMeta {
             ),
         })
     }
+
+    /// What [`from_json`](Self::from_json) would return if yt-dlp had been asked for `format_id`,
+    /// taken from the JSON of a video that was fetched without choosing one. `None` if the format
+    /// isn't in it.
+    pub fn for_format(root: &Value, format_id: &str) -> Option<VideoMeta> {
+        let meta = Self::from_json(root, false)?;
+        if text(root, "format_id").as_deref() == Some(format_id) {
+            return Some(meta);
+        }
+        let all = root.get("formats")?.as_array()?;
+        let parts: Vec<&Value> = format_id
+            .split('+')
+            .map(|id| all.iter().find(|format| text(format, "format_id").as_deref() == Some(id)))
+            .collect::<Option<_>>()?;
+        let having = |codec| parts.iter().find(|part| text(part, codec).is_some_and(|name| name != "none"));
+        let (video, audio) = (having("vcodec"), having("acodec"));
+        let first = video.or(audio).or(parts.first())?;
+        let codec = |part: Option<&&Value>, key| part.and_then(|part| text(part, key)).or(Some("none".into()));
+        let number = |part: Option<&&Value>, key: &str| part?.get(key)?.as_f64();
+        let sizes: Option<Vec<i64>> =
+            parts.iter().map(|part| int(part, "filesize").or_else(|| int(part, "filesize_approx"))).collect();
+        Some(VideoMeta {
+            resolution: text(first, "resolution"),
+            ext: merged_ext(&parts),
+            abr: number(audio, "abr"),
+            vbr: number(video, "vbr"),
+            acodec: codec(audio, "acodec"),
+            vcodec: codec(video, "vcodec"),
+            dynamic_range: video.and_then(|video| text(video, "dynamic_range")),
+            filesize_approx: sizes.map(|sizes| sizes.iter().sum()),
+            ..meta
+        })
+    }
+}
+
+/// The container yt-dlp merges into.
+fn merged_ext(parts: &[&Value]) -> Option<String> {
+    let exts: Vec<String> = parts.iter().filter_map(|part| text(part, "ext")).collect();
+    let all = |known: &[&str]| exts.iter().all(|ext| known.contains(&ext.as_str()));
+    match exts.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        _ if all(&["mp4", "m4a", "m4p", "m4b", "m4r", "m4v", "ismv", "isma", "mov"]) => Some("mp4".into()),
+        _ if all(&["webm", "weba"]) => Some("webm".into()),
+        _ => Some("mkv".into()),
+    }
 }
 
 /// A non-empty string field (the old code treated "" like null).
@@ -218,6 +264,34 @@ mod tests {
         assert_eq!(m.thumbnail, None);
         assert_eq!(m.resolution, None);
         assert_eq!(m.title, "Untitled");
+    }
+
+    #[test]
+    fn a_format_is_described_without_asking_again() {
+        let mut v = single();
+        v["format_id"] = json!("313+251");
+        v["formats"] = json!([
+            {"format_id": "140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 129.0, "filesize": 10,
+             "resolution": "audio only"},
+            {"format_id": "251", "ext": "webm", "vcodec": "none", "acodec": "opus", "abr": 140.0},
+            {"format_id": "137", "ext": "mp4", "vcodec": "avc1", "acodec": "none", "vbr": 4000.0, "filesize_approx": 90,
+             "resolution": "1920x1080", "dynamic_range": "HDR10"},
+        ]);
+        let of = |format| VideoMeta::for_format(&v, format);
+        assert_eq!(of("313+251"), VideoMeta::from_json(&v, false), "what yt-dlp chose itself");
+        let merged = of("137+140").unwrap();
+        assert_eq!(merged.title, "日本語のタイトル 🎬 café");
+        assert_eq!((merged.ext.as_deref(), merged.resolution.as_deref()), (Some("mp4"), Some("1920x1080")));
+        assert_eq!((merged.vcodec.as_deref(), merged.acodec.as_deref()), (Some("avc1"), Some("mp4a.40.2")));
+        assert_eq!((merged.abr, merged.vbr, merged.filesize_approx), (Some(129.0), Some(4000.0), Some(100)));
+        assert_eq!(merged.dynamic_range.as_deref(), Some("HDR10"));
+        let mixed = of("137+251").unwrap();
+        assert_eq!((mixed.ext.as_deref(), mixed.filesize_approx), (Some("mkv"), None));
+        let audio = of("140").unwrap();
+        assert_eq!((audio.ext.as_deref(), audio.vcodec.as_deref()), (Some("m4a"), Some("none")));
+        assert_eq!(audio.resolution.as_deref(), Some("audio only"));
+        assert_eq!(of("999"), None);
+        assert_eq!(of("137+999"), None);
     }
 
     #[test]

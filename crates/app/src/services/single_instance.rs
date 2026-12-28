@@ -1,4 +1,5 @@
-//! Only one NeoDLP runs at a time: a second launch brings the first one's window up and ends.
+//! Only one NeoDLP runs at a time: a second launch brings the first one's window up and ends. One
+//! with `--hidden` leaves the window as it is.
 
 use std::io;
 
@@ -7,6 +8,12 @@ pub enum Launch {
     First(#[allow(dead_code)] Option<Guard>),
     /// Another instance is running and was asked to show itself.
     Second,
+}
+
+pub const HIDDEN: &str = "--hidden";
+
+pub fn is_hidden() -> bool {
+    std::env::args().any(|arg| arg == HIDDEN)
 }
 
 /// `on_second_launch` runs on a thread of its own each time the user launches the app again.
@@ -42,6 +49,7 @@ mod platform {
         };
         super::socket::acquire(
             &format!("{}{user}", neodlp_core::paths::APP_ID),
+            is_hidden(),
             on_second_launch,
         )
     }
@@ -66,8 +74,10 @@ mod dbus {
 
     #[zbus::interface(name = "org.SingleInstance.DBus")]
     impl<F: Fn() + Send + Sync + 'static> Instance<F> {
-        fn execute_callback(&self, _argv: Vec<String>, _cwd: String) {
-            (self.0)();
+        fn execute_callback(&self, argv: Vec<String>, _cwd: String) {
+            if !argv.iter().any(|arg| arg == super::HIDDEN) {
+                (self.0)();
+            }
         }
     }
 
@@ -118,16 +128,19 @@ mod dbus {
     }
 }
 
-/// A local socket (a named pipe on Windows): connecting to it is the whole message.
+/// A local socket (a named pipe on Windows). The message is one byte: whether to show the window.
 #[cfg(any(test, not(target_os = "linux")))]
 mod socket {
     use super::io;
     use interprocess::local_socket::{ListenerOptions, Name, prelude::*};
-    use std::io::Read;
+    use std::io::{Read, Write};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::JoinHandle;
     use std::time::Duration;
+
+    const SHOW: u8 = b's';
+    const STAY: u8 = b'h';
 
     pub struct Guard {
         name: String,
@@ -136,8 +149,12 @@ mod socket {
     }
 
     /// `None` when another process holds `name`; that one has then been woken.
-    pub fn acquire(name: &str, on_wake: impl Fn() + Send + 'static) -> io::Result<Option<Guard>> {
-        if wake(name) {
+    pub fn acquire(
+        name: &str,
+        hidden: bool,
+        on_wake: impl Fn() + Send + 'static,
+    ) -> io::Result<Option<Guard>> {
+        if wake(name, hidden) {
             return Ok(None);
         }
         let listener = match ListenerOptions::new()
@@ -147,7 +164,7 @@ mod socket {
         {
             Ok(listener) => listener,
             // Launched twice at the same moment, and the other one was faster.
-            Err(_) if wake(name) => return Ok(None),
+            Err(_) if wake(name, hidden) => return Ok(None),
             Err(e) => return Err(e),
         };
         let closing = Arc::new(AtomicBool::new(false));
@@ -161,7 +178,13 @@ mod socket {
                             break;
                         }
                         match connection {
-                            Ok(_) => on_wake(),
+                            Ok(mut connection) => {
+                                let mut message = [SHOW];
+                                let _ = connection.read(&mut message);
+                                if message == [SHOW] {
+                                    on_wake();
+                                }
+                            }
                             // Don't spin if it keeps failing.
                             Err(_) => std::thread::sleep(Duration::from_millis(100)),
                         }
@@ -179,7 +202,7 @@ mod socket {
         fn drop(&mut self) {
             self.closing.store(true, Ordering::Release);
             // Ends the wait for the next connection.
-            if wake(&self.name)
+            if wake(&self.name, true)
                 && let Some(listener) = self.listener.take()
             {
                 let _ = listener.join();
@@ -188,7 +211,7 @@ mod socket {
     }
 
     /// Whether somebody was there.
-    fn wake(name: &str) -> bool {
+    fn wake(name: &str, hidden: bool) -> bool {
         // Windows only lets the program the user just started bring a window to the front, unless
         // that program passes the right on.
         #[cfg(windows)]
@@ -199,6 +222,7 @@ mod socket {
         let Ok(mut connection) = address(name).and_then(LocalSocketStream::connect) else {
             return false;
         };
+        let _ = connection.write_all(&[if hidden { STAY } else { SHOW }]);
         // Ends when the other side hangs up. Leaving earlier could look like nobody came.
         let _ = connection.read(&mut [0]);
         true
@@ -237,22 +261,34 @@ mod tests {
     fn a_second_launch_wakes_the_first() {
         let name = unique("wake");
         let (sender, mut woken) = unbounded();
-        let first = acquire(&name, move || drop(sender.unbounded_send(()))).unwrap();
+        let first = acquire(&name, false, move || drop(sender.unbounded_send(()))).unwrap();
         assert!(first.is_some());
         for _ in 0..3 {
             assert!(
-                acquire(&name, || {}).unwrap().is_none(),
+                acquire(&name, false, || {}).unwrap().is_none(),
                 "somebody else is running"
             );
             assert_eq!(block_on(woken.next()), Some(()));
         }
     }
 
+    /// The browser extension starts the app in the background, whether or not it is running.
+    #[test]
+    fn a_hidden_launch_does_not_wake_the_first() {
+        let name = unique("hidden");
+        let (sender, mut woken) = unbounded();
+        let first = acquire(&name, false, move || drop(sender.unbounded_send(()))).unwrap();
+        assert!(first.is_some());
+        assert!(acquire(&name, true, || {}).unwrap().is_none());
+        drop(first);
+        assert_eq!(block_on(woken.next()), None);
+    }
+
     #[test]
     fn the_place_is_free_again_after_quitting() {
         let name = unique("again");
-        drop(acquire(&name, || {}).unwrap().unwrap());
-        assert!(acquire(&name, || {}).unwrap().is_some());
+        drop(acquire(&name, false, || {}).unwrap().unwrap());
+        assert!(acquire(&name, false, || {}).unwrap().is_some());
     }
 
     /// A crash leaves the socket file behind on macOS.
@@ -263,6 +299,6 @@ mod tests {
         std::fs::remove_file(path(&name)).ok();
         drop(std::os::unix::net::UnixListener::bind(path(&name)).unwrap());
         assert!(path(&name).exists());
-        assert!(acquire(&name, || {}).unwrap().is_some());
+        assert!(acquire(&name, false, || {}).unwrap().is_some());
     }
 }

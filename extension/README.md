@@ -11,7 +11,13 @@ NeoDLP (Neo Downloader Plus) Browser Integration
 
 ## Pre-Requirements
 
-- [NeoDLP](https://github.com/neosubhamoy/neodlp) (Installed and Running)
+- [NeoDLP](https://github.com/neosubhamoy/neodlp) (Installed, the extension starts it when needed)
+
+## Download Button on Videos
+
+Press the power button in the extension's popup to get a download button on the videos and audio of web pages. It is off by default, and your browser asks for access to all websites when you turn it on. It needs NeoDLP 1.0.0 or newer (not the Flatpak).
+
+While it is on, the address of a page that has shown a player for a few seconds is sent to the NeoDLP app on your computer, and nowhere else. The app then asks that website for the available qualities, as if you had searched for the page.
 
 ## Download and Installation
 
@@ -62,6 +68,7 @@ npm run build            # for production build (chrome)
 npm run build:firefox    # for production build (firefox)
 npm run zip              # for production zip creation (chrome)
 npm run zip:firefox      # for production zip creation (firefox)
+npm test                 # unit tests
 ```
 
 ## License

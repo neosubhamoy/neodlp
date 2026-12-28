@@ -47,7 +47,7 @@ async fn forward_events(app: AppHandle, mut events: EventReceiver) {
             }
             CoreEvent::PotState(status) => emit(&app, POT_STATE_EVENT, status),
             CoreEvent::WsState(status) => emit(&app, WEBSOCKET_STATE_EVENT, status),
-            CoreEvent::ExtensionRequest(request) => emit(&app, "websocket-message", request),
+            CoreEvent::ExtensionRequest { request, .. } => emit(&app, "websocket-message", request),
         }
     }
 }

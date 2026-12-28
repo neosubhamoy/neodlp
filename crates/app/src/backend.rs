@@ -8,6 +8,7 @@ use futures::future::BoxFuture;
 use gpui_kit::App;
 use image::RgbaImage;
 use neodlp_core::app::Core;
+use neodlp_core::detect::Detected;
 use neodlp_core::downloader::files::move_partial;
 use neodlp_core::downloader::manager::{MetadataParams, Paths, StartParams};
 use neodlp_core::downloader::repo::DownloadState;
@@ -106,7 +107,11 @@ pub trait Backend: 'static {
             Show::Folder => cx.reveal_path(path),
         }
     }
-    fn answer_extension(&self, answer: String);
+    /// Looks up the video of a page that the browser shows.
+    fn detect(&self, url: &str) -> Reply<Result<Detected, String>>;
+    /// One that `detect` has found not long ago.
+    fn detected(&self, id: &str) -> Option<Detected>;
+    fn answer_extension(&self, request: u64, answer: String);
     /// Pauses the downloads and ends the helper processes.
     fn shutdown(&self) -> Reply<()>;
     /// The same, for when the system ends the app and there is no time to come back.
@@ -336,13 +341,19 @@ impl Backend for CoreBackend {
         self.run(async move { tokio::fs::try_exists(path).await.unwrap_or(false) })
     }
 
-    fn answer_extension(&self, answer: String) {
+    fn detect(&self, url: &str) -> Reply<Result<Detected, String>> {
+        let (core, url) = (self.core.clone(), url.to_owned());
+        self.run(async move { core.detect(&url).await })
+    }
+
+    fn detected(&self, id: &str) -> Option<Detected> {
+        self.core.detected(id)
+    }
+
+    fn answer_extension(&self, request: u64, answer: String) {
         let core = self.core.clone();
-        self.runtime.spawn(async move {
-            if let Err(e) = core.extension.respond(answer).await {
-                log::warn!("Could not answer the browser extension: {e}");
-            }
-        });
+        self.runtime
+            .spawn(async move { core.extension.answer(request, answer).await });
     }
 
     fn shutdown(&self) -> Reply<()> {

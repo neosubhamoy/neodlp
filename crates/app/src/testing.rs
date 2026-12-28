@@ -10,6 +10,7 @@ use futures::channel::{mpsc::UnboundedSender, oneshot};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 use image::RgbaImage;
+use neodlp_core::detect::Detected;
 use neodlp_core::downloader::manager::{Paths, StartParams};
 use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
 use neodlp_core::kv::KvPairs;
@@ -369,7 +370,22 @@ impl Backend for FakeBackend {
         self.called(format!("show {show:?} {}", path.display()));
     }
 
-    fn answer_extension(&self, answer: String) {
+    fn detect(&self, url: &str) -> Reply<Result<Detected, String>> {
+        self.called(format!("detect {url}"));
+        let detected = self.detected("found").ok_or_else(|| "nothing".to_string());
+        after(self.hold_metadata.take(), detected)
+    }
+
+    fn detected(&self, id: &str) -> Option<Detected> {
+        let media = self.metadata.borrow().clone().ok()?;
+        (id == "found" && media.has_results()).then(|| Detected {
+            id: id.into(),
+            media,
+            json: Arc::new(json!({ "raw": true })),
+        })
+    }
+
+    fn answer_extension(&self, _: u64, answer: String) {
         self.called(format!("answer_extension {answer}"));
     }
 

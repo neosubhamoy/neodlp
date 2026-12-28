@@ -1,6 +1,7 @@
 //! Everything the running app needs, wired together. A front end builds one [`Core`], reads
 //! [`CoreEvent`](crate::events::CoreEvent)s from the receiver and calls the parts directly.
 
+use crate::detect::{Detected, Detector};
 use crate::downloader::manager::Manager;
 use crate::downloader::repo::Repo;
 use crate::downloader::runner::SidecarRunner;
@@ -20,6 +21,7 @@ use crate::updater::{install::Next, Updater};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct CorePaths {
@@ -71,6 +73,7 @@ pub struct Core {
     resource_dir: PathBuf,
     home_dir: PathBuf,
     previews: Previews,
+    detector: Arc<Detector>,
     flatpak: bool,
 }
 
@@ -112,6 +115,7 @@ impl Core {
             resource_dir: paths.resource_dir,
             home_dir: paths.home_dir,
             previews,
+            detector: Arc::default(),
             flatpak,
         };
         (core, receiver)
@@ -163,6 +167,16 @@ impl Core {
         tokio::task::spawn_blocking(move || previews.open(&source, proxy.as_deref()))
             .await
             .map_err(|e| e.to_string())?
+    }
+
+    /// Looks up the video of a page that the browser shows.
+    pub async fn detect(&self, url: &str) -> Result<Detected, String> {
+        self.detector.detect(url, || self.downloads.detect(url)).await
+    }
+
+    /// One that [`detect`](Self::detect) has found not long ago.
+    pub fn detected(&self, id: &str) -> Option<Detected> {
+        self.detector.get(id)
     }
 
     /// Downloads and installs the update that `updater` has found. The app must quit afterwards.

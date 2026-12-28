@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// `msghost-config.json`. The native-messaging host reads only `port` from the same file.
+/// `msghost-config.json`. The native-messaging host reads the same file.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Config {
     pub port: u16,

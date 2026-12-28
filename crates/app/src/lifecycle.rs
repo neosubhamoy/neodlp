@@ -9,13 +9,15 @@ use futures::{FutureExt, StreamExt};
 use gpui_kit::{App, AsyncApp, Global, Task, Window, WindowBounds, WindowHandle};
 use neodlp_core::downloader::manager::LogLevel;
 use neodlp_core::kv::KvPairs;
+use neodlp_core::logic::detected::offer;
 use neodlp_core::logic::registration;
 use neodlp_core::logic::startup::{Facts, StartupPlan};
+use neodlp_core::logic::validate;
 use neodlp_core::logic::ytdlp_update::UpdateReport;
 use neodlp_core::paths::{APP_ID, APP_NAME};
 use neodlp_core::tools::ytdlp::Platform;
 use neodlp_core::updater::install::Next;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -229,27 +231,71 @@ pub fn listen_to_desktop(
 }
 
 /// Every request gets an answer, or the extension would keep waiting for one.
-pub fn extension_request(request: &Value, cx: &mut App) {
+pub fn extension_request(id: u64, request: &Value, cx: &mut App) {
     let app = AppState::get(cx);
-    if request["command"] != "download" {
-        app.backend
-            .answer_extension(r#"{"status":"error","message":"Unknown command"}"#.into());
-        return;
+    let answer = |answer: Value| app.backend.answer_extension(id, answer.to_string());
+    let failure = |code: &str| json!({ "status": "error", "code": code });
+    let text = |key: &str| request[key].as_str().unwrap_or_default();
+    match text("command") {
+        "download" => {
+            search_from_browser(text("url"), &app, cx);
+            answer(json!({ "status": "success" }));
+        }
+        "ping" => answer(json!({
+            "status": "success",
+            "version": app.environment.version,
+            "detects": true,
+        })),
+        "detect" => {
+            // Anything else, such as an option for yt-dlp, has no business here.
+            let url = validate::search_url(text("url"));
+            let web = |url: &String| url.starts_with("https://") || url.starts_with("http://");
+            let Some(url) = url.ok().filter(web) else {
+                return answer(failure("nothing"));
+            };
+            let detecting = app.backend.detect(&url);
+            let backend = app.backend.clone();
+            cx.spawn(async move |_| {
+                let answer = match detecting.await {
+                    Ok(found) => {
+                        let video = offer(&found.id, &found.media);
+                        json!({ "status": "success", "video": video })
+                    }
+                    Err(_) => json!({ "status": "error", "code": "nothing" }),
+                };
+                backend.answer_extension(id, answer.to_string());
+            })
+            .detach();
+        }
+        "choose" => {
+            let offered = app.backend.detected(text("id")).is_some_and(|detected| {
+                app.chosen
+                    .update(cx, |chosen, cx| chosen.offer(detected, text("format"), cx))
+            });
+            // The extension then asks for a search instead.
+            if !offered {
+                return answer(failure("expired"));
+            }
+            show_window(cx);
+            answer(json!({ "status": "success" }));
+        }
+        _ => answer(json!({ "status": "error", "message": "Unknown command" })),
     }
+}
+
+fn search_from_browser(url: &str, app: &AppState, cx: &mut App) {
     show_window(cx);
     app.page.update(cx, |page, cx| {
         *page = Page::Downloader;
         cx.notify();
     });
-    if let Some(url) = request["url"].as_str().filter(|url| !url.is_empty()) {
+    if !url.is_empty() {
         let message =
             format!("Received search request from neodlp browser extension for URL: {url}");
         app.log(LogLevel::Info, LOG_SOURCE, message, cx);
         app.downloader
             .update(cx, |downloader, cx| downloader.request(url, cx));
     }
-    app.backend
-        .answer_extension(r#"{"status":"success"}"#.into());
 }
 
 /// Reads the saved data, then does what is due at launch.
@@ -533,14 +579,13 @@ async fn save_kv(
 mod tests {
     use super::*;
     use crate::state::{Environment, ToastKind};
-    use crate::testing::{FakeBackend, download};
+    use crate::testing::{FakeBackend, download, video};
     use futures::channel::oneshot;
     #[cfg(target_os = "linux")]
     use gpui_kit::{Decorations, Tiling, test::TestWindowExt};
     use gpui_kit::{TestAppContext, VisualTestContext, px, size};
     use neodlp_core::tools::ytdlp::UpdateOutcome;
     use neodlp_core::updater::install::Next;
-    use serde_json::json;
     use std::rc::Rc;
 
     fn loaded() -> Loaded {
@@ -667,7 +712,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(raised.get(), 0, "a new window is in front already");
         let request = json!({ "command": "download", "url": "" });
-        cx.update(|cx| extension_request(&request, cx));
+        cx.update(|cx| extension_request(1, &request, cx));
         assert_eq!(raised.get(), 1);
     }
 
@@ -764,6 +809,7 @@ mod tests {
         cx.update(|cx| {
             app.page.update(cx, |page, _| *page = Page::Settings);
             extension_request(
+                1,
                 &json!({ "command": "download", "url": "https://a.b/c", "argument": "" }),
                 cx,
             );
@@ -780,12 +826,73 @@ mod tests {
         });
     }
 
+    fn ask(request: Value, backend: &FakeBackend, cx: &mut TestAppContext) -> Value {
+        cx.update(|cx| extension_request(1, &request, cx));
+        cx.run_until_parked();
+        let calls = backend.calls();
+        let answer = calls
+            .iter()
+            .rfind(|call| call.starts_with("answer_extension"));
+        serde_json::from_str(answer.unwrap().trim_start_matches("answer_extension ")).unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn a_page_is_looked_up_without_opening_the_window(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        start_with(&backend, Environment::test(), true, cx);
+        assert_eq!(
+            ask(json!({ "command": "ping" }), &backend, cx)["detects"],
+            true
+        );
+        let page = json!({ "command": "detect", "url": "https://a.b/c" });
+        assert_eq!(ask(page.clone(), &backend, cx)["code"], "nothing");
+        *backend.metadata.borrow_mut() = Ok(video());
+        let answer = ask(page, &backend, cx);
+        assert_eq!(answer["video"]["id"], "found");
+        assert_eq!(answer["video"]["groups"][0]["formats"][0]["id"], "best");
+        assert!(cx.windows().is_empty());
+        let before = backend
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("detect"))
+            .count();
+        for url in ["--exec=x", "file:///etc/passwd", ""] {
+            let answer = ask(json!({ "command": "detect", "url": url }), &backend, cx);
+            assert_eq!(answer["code"], "nothing", "{url}");
+        }
+        let after = backend
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("detect"))
+            .count();
+        assert_eq!(before, after, "yt-dlp never sees them");
+    }
+
+    #[gpui_kit::test]
+    fn a_chosen_quality_opens_the_window_and_asks(cx: &mut TestAppContext) {
+        let backend = FakeBackend::new(loaded());
+        *backend.metadata.borrow_mut() = Ok(video());
+        let app = start_with(&backend, Environment::test(), true, cx);
+        let choose =
+            |id: &str, format: &str| json!({ "command": "choose", "id": id, "format": format });
+        for (id, format) in [("old", "best"), ("found", "999")] {
+            assert_eq!(ask(choose(id, format), &backend, cx)["code"], "expired");
+        }
+        assert!(cx.windows().is_empty());
+        assert_eq!(
+            ask(choose("found", "137"), &backend, cx)["status"],
+            "success"
+        );
+        assert_eq!(cx.windows().len(), 1);
+        cx.update(|cx| assert!(app.chosen.read(cx).is_open()));
+    }
+
     /// Without an answer the extension would wait forever.
     #[gpui_kit::test]
     fn unknown_extension_requests_are_answered_too(cx: &mut TestAppContext) {
         let backend = FakeBackend::new(loaded());
         start_with(&backend, Environment::test(), true, cx);
-        cx.update(|cx| extension_request(&json!({ "command": "dance" }), cx));
+        cx.update(|cx| extension_request(1, &json!({ "command": "dance" }), cx));
         cx.run_until_parked();
         assert!(cx.windows().is_empty());
         assert!(
@@ -793,7 +900,7 @@ mod tests {
                 .calls()
                 .last()
                 .unwrap()
-                .starts_with(r#"answer_extension {"status":"error""#)
+                .contains(r#""status":"error""#)
         );
     }
 

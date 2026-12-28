@@ -52,7 +52,7 @@ fn main() {
         }
     };
 
-    let hidden = std::env::args().any(|arg| arg == "--hidden");
+    let hidden = single_instance::is_hidden();
     let tray = Rc::new(RefCell::new(None));
     let tray_slot = tray.clone();
     // macOS: a click on the Dock icon.
@@ -100,12 +100,7 @@ fn start_backend(runtime: &Runtime) -> Result<(CoreBackend, EventReceiver, bool)
     };
     let (core, events) = Core::new(core_paths, launcher, database);
     Ok((
-        CoreBackend::new(
-            core,
-            runtime.handle().clone(),
-            &paths,
-            package::current(),
-        ),
+        CoreBackend::new(core, runtime.handle().clone(), &paths, package::current()),
         events,
         flatpak,
     ))

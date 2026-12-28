@@ -10,6 +10,7 @@ on:
       - 'xtask/**'
       - 'packaging/**'
       - 'pot-server/**'
+      - 'extension/**'
       - 'flatpak/**'
       - 'src-tauri/icons/**'
       - 'src-tauri/installer/**'
@@ -36,6 +37,32 @@ env:
   RUST_VERSION: '1.100.1'
 
 jobs:
+  extension:
+    name: Extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - name: 🚚 Checkout repository
+        uses: actions/checkout@v7
+
+      - name: 📦 Setup node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - name: 🧪 Check and test
+        run: |
+          npm ci
+          npm run compile
+          npm test
+          npm run build
+          npm run build:firefox
+
   tests:
     name: Tests (${{ matrix.runner }})
     strategy:

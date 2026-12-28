@@ -32,6 +32,13 @@ pub struct Choices {
     pub languages: Vec<Language>,
 }
 
+/// Formats of one kind.
+pub struct Group<'a> {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub formats: &'a [Format],
+}
+
 impl Choices {
     pub fn new(media: &Media, playlist_items: &[u32]) -> Self {
         let (best, formats, subtitles, captions) = match media.kind {
@@ -57,6 +64,21 @@ impl Choices {
             presets: if media.is_youtube() { presets(&formats) } else { Vec::new() },
             languages: languages(&subtitles, &captions),
         }
+    }
+
+    /// All but the best one, as they are listed.
+    pub fn groups(&self) -> Vec<Group<'_>> {
+        let silent = self.video.iter().all(|format| format.acodec.as_deref() == Some("none"));
+        [
+            ("presets", "Quality Presets", &self.presets),
+            ("audio", "Audio", &self.audio),
+            ("video", if silent { "Video (no audio)" } else { "Video" }, &self.video),
+            ("combined", "Video", &self.combined),
+        ]
+        .into_iter()
+        .filter(|(_, _, formats)| !formats.is_empty())
+        .map(|(id, title, formats)| Group { id, title, formats })
+        .collect()
     }
 
     fn all(&self) -> impl Iterator<Item = &Format> {
@@ -350,6 +372,7 @@ impl Summary {
                 .then(|| items.iter().map(u32::to_string).collect::<Vec<_>>().join(",")),
             override_tbr: estimated(self.total_tbr),
             override_filesize: estimated(self.total_filesize).map(|total| total.round() as i64),
+            metadata: None,
         }
     }
 }

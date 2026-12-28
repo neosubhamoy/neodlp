@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod config;
+pub mod detect;
 pub mod downloader;
 pub mod events;
 pub mod extension;

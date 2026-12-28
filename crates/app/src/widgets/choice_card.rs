@@ -46,7 +46,7 @@ impl ChoiceCard {
     }
 
     pub fn format(id: impl Into<ElementId>, format: &Format, cx: &App) -> Self {
-        Self::new(id, title(format)).child(format_details(format, cx))
+        Self::new(id, format.title()).child(format_details(format, cx))
     }
 
     pub fn video(id: impl Into<ElementId>, video: &Media, window: &Window, cx: &App) -> Self {
@@ -168,41 +168,6 @@ fn decorate<T: Styled + InteractiveElement>(
 
 const UNKNOWN: &str = "unknown";
 
-fn title(format: &Format) -> String {
-    format.format.clone().unwrap_or_default()
-}
-
-fn size_and_bitrate(format: &Format) -> String {
-    // yt-dlp reports 0 for what it doesn't know.
-    let known = |value: Option<f64>, text: fn(f64) -> String| match value {
-        Some(value) if value > 0. => text(value),
-        _ => UNKNOWN.into(),
-    };
-    format!(
-        "{} {}",
-        known(format.filesize_approx, format::file_size),
-        known(format.tbr, format::bitrate)
-    )
-}
-
-fn container_and_codecs(format: &Format) -> String {
-    let container = match format.ext.as_deref() {
-        Some(ext) if !ext.is_empty() => ext.to_uppercase(),
-        _ => UNKNOWN.into(),
-    };
-    let codecs: Vec<_> = [&format.vcodec, &format.acodec]
-        .into_iter()
-        .flatten()
-        .filter(|codec| !codec.is_empty() && *codec != "none")
-        .map(|codec| format::codec(codec))
-        .collect();
-    if codecs.is_empty() {
-        container
-    } else {
-        format!("{container} ({})", codecs.join(" "))
-    }
-}
-
 fn format_details(format: &Format, cx: &App) -> Div {
     let theme = UiTheme::read(cx);
     let line = |content: String| {
@@ -222,9 +187,9 @@ fn format_details(format: &Format, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap(theme.space(1.))
-        .child(title(format))
-        .child(line(size_and_bitrate(format)))
-        .child(line(container_and_codecs(format)))
+        .child(format.title())
+        .child(line(format.size_and_bitrate()))
+        .child(line(format.container_and_codecs()))
         .child(
             div()
                 .absolute()
@@ -312,29 +277,6 @@ mod tests {
     use super::*;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Context, TestAppContext};
-
-    fn format(value: serde_json::Value) -> Format {
-        serde_json::from_value(value).unwrap()
-    }
-
-    #[test]
-    fn a_format_describes_itself() {
-        let full = format(serde_json::json!({
-            "format": "137 - 1080p", "ext": "mp4", "vcodec": "avc1.640028", "acodec": "mp4a.40.2",
-            "filesize_approx": 190_000_000.0, "tbr": 2500.0,
-        }));
-        assert_eq!(title(&full), "137 - 1080p");
-        assert_eq!(size_and_bitrate(&full), "181.20 MB 2.5 Mbps");
-        assert_eq!(container_and_codecs(&full), "MP4 (AVC1 MP4A)");
-    }
-
-    #[test]
-    fn missing_details_say_so() {
-        let bare = format(serde_json::json!({ "vcodec": "none", "acodec": "opus", "tbr": 0 }));
-        assert_eq!(size_and_bitrate(&bare), "unknown unknown");
-        assert_eq!(container_and_codecs(&bare), "unknown (OPUS)");
-        assert_eq!(container_and_codecs(&Format::default()), "unknown");
-    }
 
     #[test]
     fn a_video_names_who_made_it() {

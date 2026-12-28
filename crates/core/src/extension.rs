@@ -1,6 +1,6 @@
 //! The browser extension's connection to the app: owns the WebSocket server, its saved config and
 //! the request/answer exchange. Each request becomes a [`CoreEvent::ExtensionRequest`]; the UI
-//! answers with [`Extension::respond`].
+//! answers with [`Extension::answer`].
 
 use crate::config::{self, Config};
 use crate::events::{CoreEvent, EventSender};
@@ -9,6 +9,7 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -25,8 +26,9 @@ type Sink = Arc<Mutex<SplitSink<WebSocketStream<TcpStream>, Message>>>;
 struct Link {
     /// The newest connection, for messages the app sends on its own.
     connection: Option<(u64, Sink)>,
-    /// The request waiting for the UI's answer.
-    waiting: Option<oneshot::Sender<String>>,
+    /// The requests waiting for the UI's answer, oldest first.
+    waiting: BTreeMap<u64, oneshot::Sender<String>>,
+    last_request: u64,
 }
 
 struct Host {
@@ -71,15 +73,43 @@ async fn serve(stream: TcpStream, id: u64, events: EventSender, link: Arc<Mutex<
     link.lock().await.connection = Some((id, sink.clone()));
     log::info!("The browser extension connected");
 
-    while let Some(message) = messages.next().await {
+    let mut early = None;
+    loop {
+        let Some(message) = (match early.take() {
+            Some(message) => Some(message),
+            None => messages.next().await,
+        }) else {
+            break;
+        };
         let Ok(message) = message else { continue };
         let Some(request) = message.to_text().ok().and_then(|t| serde_json::from_str::<Value>(t).ok()) else {
             continue;
         };
-        let (answer, answered) = oneshot::channel();
-        link.lock().await.waiting = Some(answer);
-        events.send(CoreEvent::ExtensionRequest(request));
-        let answer = answered.await.unwrap_or_else(|e| format!("Error receiving response: {e:?}"));
+        let (answer, mut answered) = oneshot::channel();
+        let request_id = {
+            let mut link = link.lock().await;
+            link.last_request += 1;
+            let request_id = link.last_request;
+            link.waiting.insert(request_id, answer);
+            request_id
+        };
+        events.send(CoreEvent::ExtensionRequest { id: request_id, request });
+        // Nobody waits any more once the connection is closed, e.g. because the tab was.
+        let answer = tokio::select! {
+            answer = &mut answered => Some(answer),
+            next = messages.next() => match next {
+                Some(Ok(next)) if !next.is_close() => {
+                    early = Some(Ok(next));
+                    Some(answered.await)
+                }
+                _ => None,
+            },
+        };
+        let Some(answer) = answer else {
+            link.lock().await.waiting.remove(&request_id);
+            break;
+        };
+        let answer = answer.unwrap_or_else(|e| format!("Error receiving response: {e:?}"));
         let _ = sink.lock().await.send(Message::text(answer)).await;
     }
 
@@ -167,10 +197,17 @@ impl Extension {
         self.set_port(Config::default().port).await
     }
 
-    /// Answers the request that is waiting, if any.
+    /// Answers a request. Does nothing if nobody waits for it any more.
+    pub async fn answer(&self, id: u64, answer: String) {
+        if let Some(waiting) = self.0.link.lock().await.waiting.remove(&id) {
+            let _ = waiting.send(answer);
+        }
+    }
+
+    /// Answers the newest request that is waiting, if any.
     pub async fn respond(&self, answer: String) -> Result<(), String> {
-        match self.0.link.lock().await.waiting.take() {
-            Some(waiting) => waiting.send(answer).map_err(|e| format!("Failed to send response: {e:?}")),
+        match self.0.link.lock().await.waiting.pop_last() {
+            Some((_, waiting)) => waiting.send(answer).map_err(|e| format!("Failed to send response: {e:?}")),
             None => Ok(()),
         }
     }
@@ -235,7 +272,7 @@ mod tests {
         async fn next_request(&mut self) -> serde_json::Value {
             timeout(Duration::from_secs(5), async {
                 loop {
-                    if let CoreEvent::ExtensionRequest(value) = self.events.recv().await.unwrap() {
+                    if let CoreEvent::ExtensionRequest { request: value, .. } = self.events.recv().await.unwrap() {
                         return value;
                     }
                 }
@@ -327,6 +364,45 @@ mod tests {
         }
         f.extension.respond("last".into()).await.unwrap();
         assert_eq!(read(&mut open[2]).await, "last");
+    }
+
+    /// Lookups take different times, so answers don't come in the order of the requests.
+    #[tokio::test]
+    async fn each_request_gets_its_own_answer() {
+        let mut f = fixture(true, true);
+        f.extension.apply().await;
+        let (mut first, mut second) = (connect(f.port).await, connect(f.port).await);
+        let mut ids = Vec::new();
+        for client in [&mut first, &mut second] {
+            client.send(Message::text("{}")).await.unwrap();
+            ids.push(loop {
+                let event = timeout(Duration::from_secs(5), f.events.recv()).await.unwrap().unwrap();
+                if let CoreEvent::ExtensionRequest { id, .. } = event {
+                    break id;
+                }
+            });
+        }
+        f.extension.answer(ids[1], "second".into()).await;
+        assert_eq!(read(&mut second).await, "second");
+        f.extension.answer(ids[0], "first".into()).await;
+        assert_eq!(read(&mut first).await, "first");
+    }
+
+    #[tokio::test]
+    async fn a_request_is_forgotten_when_its_connection_closes() {
+        let mut f = fixture(true, true);
+        f.extension.apply().await;
+        let mut client = connect(f.port).await;
+        client.send(Message::text("{}")).await.unwrap();
+        f.next_request().await;
+        client.close(None).await.unwrap();
+        timeout(Duration::from_secs(5), async {
+            while !f.extension.0.link.lock().await.waiting.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("it still waits");
     }
 
     #[tokio::test]

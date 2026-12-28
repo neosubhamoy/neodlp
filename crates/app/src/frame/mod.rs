@@ -1,5 +1,6 @@
 //! What surrounds the pages: the sidebar, the bar above them and the dialogs opened from there.
 
+pub mod chosen;
 pub mod footer;
 pub mod logs;
 pub mod navbar;

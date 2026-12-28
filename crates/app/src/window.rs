@@ -1,5 +1,6 @@
 //! The main window: its frame, its title bar and the page inside.
 
+use crate::frame::chosen::ChosenDialog;
 use crate::frame::is_narrow;
 use crate::frame::logs::LogViewer;
 use crate::frame::navbar::navbar;
@@ -122,6 +123,7 @@ pub struct MainWindow {
     library: Entity<LibraryPage>,
     settings: Entity<SettingsPage>,
     update: Entity<UpdateDialog>,
+    chosen: Entity<ChosenDialog>,
     toasts: Entity<ToastState>,
     /// How many toasts were passed on to `toasts`.
     toasts_seen: usize,
@@ -161,6 +163,7 @@ impl MainWindow {
             library: cx.new(LibraryPage::new),
             settings: cx.new(|cx| SettingsPage::new(window, cx)),
             update: cx.new(|cx| UpdateDialog::new(window, cx)),
+            chosen: cx.new(|cx| ChosenDialog::new(window, cx)),
             toasts: cx.new(ToastState::new),
             toasts_seen: 0,
             sidebar_over_page: false,
@@ -489,6 +492,7 @@ impl Render for MainWindow {
             })
             .child(self.logs.clone())
             .child(self.update.clone())
+            .child(self.chosen.clone())
             .child(self.toasts.clone())
             .when_some(
                 match decorations {

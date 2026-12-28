@@ -97,11 +97,6 @@ impl Section<'_> {
         let choices = &found.choices;
         let chosen = |format: &str| self.selection.format == format;
         let choose = |selection: &mut Selection, format: &str| selection.choose_format(format);
-        let silent = choices
-            .video
-            .iter()
-            .all(|format| format.acodec.as_deref() == Some("none"));
-        let video = if silent { "Video (no audio)" } else { "Video" };
         let formats = self
             .column(3.)
             .when_some(choices.best.as_ref(), |column, best| {
@@ -109,16 +104,9 @@ impl Section<'_> {
                     .child(self.title("suggested", "Suggested"))
                     .child(self.card(BEST, best, chosen(BEST), false, choose))
             })
-            .children(self.formats(
-                "presets",
-                "Quality Presets",
-                &choices.presets,
-                chosen,
-                choose,
-            ))
-            .children(self.formats("audio", "Audio", &choices.audio, chosen, choose))
-            .children(self.formats("video", video, &choices.video, chosen, choose))
-            .children(self.formats("combined", "Video", &choices.combined, chosen, choose));
+            .children(choices.groups().into_iter().filter_map(|group| {
+                self.formats(group.id, group.title, group.formats, chosen, choose)
+            }));
         self.column(2.)
             .children(self.subtitles(found))
             .child(formats)

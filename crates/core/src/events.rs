@@ -19,8 +19,8 @@ pub enum CoreEvent {
     Log { level: LogLevel, source: String, message: String },
     PotState(PotStatus),
     WsState(WsStatus),
-    /// A message from the browser extension. Answer it with `Extension::respond`.
-    ExtensionRequest(Value),
+    /// A message from the browser extension. Answer it with `Extension::answer`.
+    ExtensionRequest { id: u64, request: Value },
 }
 
 pub type EventReceiver = mpsc::UnboundedReceiver<CoreEvent>;

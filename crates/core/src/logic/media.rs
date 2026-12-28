@@ -1,9 +1,12 @@
 //! What yt-dlp reports about a URL, as far as the UI uses it.
 
+use super::format::{bitrate, codec, file_size};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use indexmap::IndexMap;
+
+const UNKNOWN: &str = "unknown";
 
 /// A field of an unexpected type counts as missing, so it can't hide the rest of the result.
 fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
@@ -156,6 +159,35 @@ pub struct Media {
     pub n_entries: Option<i64>,
 }
 
+impl Format {
+    pub fn title(&self) -> String {
+        self.format.clone().unwrap_or_default()
+    }
+
+    pub fn size_and_bitrate(&self) -> String {
+        // yt-dlp reports 0 for what it doesn't know.
+        let known = |value: Option<f64>, text: fn(f64) -> String| match value {
+            Some(value) if value > 0.0 => text(value),
+            _ => UNKNOWN.into(),
+        };
+        format!("{} {}", known(self.filesize_approx, file_size), known(self.tbr, bitrate))
+    }
+
+    pub fn container_and_codecs(&self) -> String {
+        let container = match self.ext.as_deref() {
+            Some(ext) if !ext.is_empty() => ext.to_uppercase(),
+            _ => UNKNOWN.into(),
+        };
+        let codecs: Vec<_> = [&self.vcodec, &self.acodec]
+            .into_iter()
+            .flatten()
+            .filter(|name| !name.is_empty() && *name != "none")
+            .map(|name| codec(name))
+            .collect();
+        if codecs.is_empty() { container } else { format!("{container} ({})", codecs.join(" ")) }
+    }
+}
+
 impl Media {
     pub fn from_json(json: &Value) -> Self {
         Self::deserialize(json).unwrap_or_default()
@@ -244,5 +276,24 @@ mod tests {
         assert!(!Media::from_json(&json!({"_type": "playlist", "entries": [null]})).has_results());
         assert!(!Media::from_json(&json!({"_type": "url", "formats": [{"format_id": "1"}]})).has_results());
         assert!(!Media::from_json(&json!(null)).has_results());
+    }
+
+    #[test]
+    fn a_format_describes_itself() {
+        let full = serde_json::from_value::<Format>(json!({
+            "format": "137 - 1080p", "ext": "mp4", "vcodec": "avc1.640028", "acodec": "mp4a.40.2",
+            "filesize_approx": 190_000_000.0, "tbr": 2500.0,
+        })).unwrap();
+        assert_eq!(full.title(), "137 - 1080p");
+        assert_eq!(full.size_and_bitrate(), "181.20 MB 2.5 Mbps");
+        assert_eq!(full.container_and_codecs(), "MP4 (AVC1 MP4A)");
+    }
+
+    #[test]
+    fn missing_details_say_so() {
+        let bare = serde_json::from_value::<Format>(json!({ "vcodec": "none", "acodec": "opus", "tbr": 0 })).unwrap();
+        assert_eq!(bare.size_and_bitrate(), "unknown unknown");
+        assert_eq!(bare.container_and_codecs(), "unknown (OPUS)");
+        assert_eq!(Format::default().container_and_codecs(), "unknown");
     }
 }

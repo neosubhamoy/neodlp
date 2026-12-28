@@ -100,6 +100,18 @@ pub struct StartParams {
     pub playlist_items: Option<String>,
     pub override_tbr: Option<f64>,
     pub override_filesize: Option<i64>,
+    /// What yt-dlp has already said about `url`, so that it needn't be asked again.
+    #[serde(skip)]
+    pub metadata: Option<Arc<Value>>,
+}
+
+/// What metadata is fetched for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// The one that [`Manager::cancel_metadata_fetch`] ends.
+    Search,
+    Preview,
+    Detection,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -227,8 +239,9 @@ impl<R: Runner, E: Events> Inner<R, E> {
     }
 
     /// Runs yt-dlp and returns the JSON object it prints on stdout.
-    /// `search` makes it the one that [`Manager::cancel_metadata_fetch`] ends.
-    async fn fetch_json(&self, args: Vec<String>, url: &str, search: bool) -> Result<Value, String> {
+    async fn fetch_json(&self, args: Vec<String>, url: &str, purpose: Purpose) -> Result<Value, String> {
+        // Many pages have no video, which is no error if the user didn't ask for it.
+        let failure = if purpose == Purpose::Detection { LogLevel::Info } else { LogLevel::Error };
         self.events.log(
             LogLevel::Info,
             APP,
@@ -240,7 +253,7 @@ impl<R: Runner, E: Events> Inner<R, E> {
             msg
         })?;
         let pid = spawned.pid;
-        if search {
+        if purpose == Purpose::Search {
             *self.search_pid.lock().unwrap() = Some(pid);
         }
 
@@ -269,7 +282,7 @@ impl<R: Runner, E: Events> Inner<R, E> {
                 &format!("yt-dlp exited with code 0 while fetching metadata for URL: {url}"),
             ),
             exit => self.events.log(
-                LogLevel::Error,
+                failure,
                 APP,
                 &format!(
                     "yt-dlp exited with code {} while fetching metadata for URL: {url} (ignore if you manually cancelled)",
@@ -279,7 +292,7 @@ impl<R: Runner, E: Events> Inner<R, E> {
         }
 
         let fail = |msg: String| {
-            self.events.log(LogLevel::Error, APP, &msg);
+            self.events.log(failure, APP, &msg);
             "yt-dlp failed to fetch video metadata".to_string()
         };
         let json = json.ok_or_else(|| fail(format!("Failed to parse metadata JSON for URL: {url}")))?;
@@ -403,19 +416,31 @@ impl<R: Runner, E: Events> Manager<R, E> {
             },
             &self.inner.args_context(),
         );
-        self.inner.fetch_json(args, &p.url, true).await
+        self.inner.fetch_json(args, &p.url, Purpose::Search).await
     }
 
     /// Asks again where the streams of one video are, as they only stay there for some hours.
     pub async fn fetch_streams(&self, url: &str) -> Result<Value, String> {
+        let args = self.quick_metadata_args(url).await?;
+        self.inner.fetch_json(args, url, Purpose::Preview).await
+    }
+
+    /// Looks up a page that the browser shows, without the user having asked for it.
+    pub async fn detect(&self, url: &str) -> Result<Value, String> {
+        let mut args = self.quick_metadata_args(url).await?;
+        // Channels and feeds are no single video, so their first entry is enough to know that.
+        args.extend(["--playlist-items", "1", "--socket-timeout", "15"].map(String::from));
+        self.inner.fetch_json(args, url, Purpose::Detection).await
+    }
+
+    async fn quick_metadata_args(&self, url: &str) -> Result<Vec<String>, String> {
         let mut settings = self.inner.repo.load_settings().await.map_err(db_err)?;
         // Someone is waiting to see it.
         settings.use_search_delay = false;
         settings.strict_downloadablity_check = false;
         settings.prefer_video_over_playlist = true;
         let request = MetadataRequest { url: url.into(), ..Default::default() };
-        let args = build_metadata_args(&settings, &request, &self.inner.args_context());
-        self.inner.fetch_json(args, url, false).await
+        Ok(build_metadata_args(&settings, &request, &self.inner.args_context()))
     }
 
     /// Every stored download, newest first.
@@ -622,9 +647,15 @@ impl<R: Runner, E: Events> Manager<R, E> {
             },
             &ctx,
         );
-        let json = inner.fetch_json(metadata_args, &p.url, true).await?;
-        let meta = VideoMeta::from_json(&json, is_playlist)
-            .ok_or_else(|| "yt-dlp returned unexpected video metadata".to_string())?;
+        let known = p.metadata.as_ref().filter(|_| existing.is_none() && !is_playlist);
+        let meta = match known.and_then(|json| VideoMeta::for_format(json, &p.selected_format)) {
+            Some(meta) => meta,
+            None => {
+                let json = inner.fetch_json(metadata_args, &p.url, Purpose::Search).await?;
+                VideoMeta::from_json(&json, is_playlist)
+                    .ok_or_else(|| "yt-dlp returned unexpected video metadata".to_string())?
+            }
+        };
 
         let download_id = resume
             .as_ref()
@@ -1440,6 +1471,40 @@ mod tests {
         assert!(args.contains(&"--no-playlist".to_string()));
         assert!(!args.iter().any(|arg| arg.contains("sleep") || arg.contains("check")), "{args:?}");
         assert_eq!(*h.manager.inner.search_pid.lock().unwrap(), Some(7), "the search goes on");
+    }
+
+    #[tokio::test]
+    async fn a_page_without_a_video_is_no_error() {
+        let h = harness(2).await;
+        assert!(h.manager.detect("https://x/article").await.is_err());
+        assert!(!h.events.has_log(LogLevel::Error, ""));
+        let args = h.runner.0.lock().unwrap().spawned[0].1.clone();
+        assert!(args.contains(&"--no-playlist".to_string()));
+        assert!(arg_pair(&args, "--playlist-items", "1"), "{args:?}");
+    }
+
+    #[tokio::test]
+    async fn known_metadata_is_not_fetched_again() {
+        let h = harness(2).await;
+        let mut json = video_json("k1", "Known");
+        json["format_id"] = json!("137+140");
+        let start = StartParams { metadata: Some(Arc::new(json)), ..params("https://x/k") };
+        let id = h.manager.start_download(start).await.unwrap();
+        wait_spawn(&h, "https://x/k", 1).await;
+        let spawned = h.runner.0.lock().unwrap().spawned.clone();
+        assert!(!spawned.iter().any(|(_, args)| args.iter().any(|arg| arg == "--dump-single-json")));
+        let state = h.repo.fetch_all().await.unwrap().remove(0);
+        assert_eq!((state.record.download_id, state.title.as_str()), (id, "Known"));
+        assert_eq!(state.record.resolution.as_deref(), Some("1920x1080"));
+    }
+
+    #[tokio::test]
+    async fn metadata_is_fetched_if_the_known_one_lacks_the_format() {
+        let h = harness(2).await;
+        h.runner.add_metadata("https://x/k", video_json("k1", "Fetched"));
+        let start = StartParams { metadata: Some(Arc::new(video_json("k1", "Known"))), ..params("https://x/k") };
+        h.manager.start_download(start).await.unwrap();
+        assert_eq!(h.repo.fetch_all().await.unwrap()[0].title, "Fetched");
     }
 
     #[tokio::test]

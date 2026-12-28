@@ -100,8 +100,19 @@ fn ytdlp_binary() -> PathBuf {
 #[tokio::test]
 #[ignore = "needs the bundled yt-dlp binary; run with --ignored"]
 async fn downloads_a_non_ascii_file_with_the_real_ytdlp() {
+    download_a_non_ascii_file(false).await;
+}
+
+/// What was chosen in the browser isn't looked up again.
+#[tokio::test]
+#[ignore = "needs the bundled yt-dlp binary; run with --ignored"]
+async fn downloads_what_the_browser_detected() {
+    download_a_non_ascii_file(true).await;
+}
+
+async fn download_a_non_ascii_file(detected: bool) {
     let ytdlp = ytdlp_binary();
-    let work = std::env::temp_dir().join(format!("neodlp-e2e-{}", std::process::id()));
+    let work = std::env::temp_dir().join(format!("neodlp-e2e-{detected}-{}", std::process::id()));
     let (temp_dir, download_dir) = (work.join("tmp"), work.join("out"));
     let _ = std::fs::remove_dir_all(&work);
 
@@ -121,10 +132,15 @@ async fn downloads_a_non_ascii_file_with_the_real_ytdlp() {
         download_dir: download_dir.to_string_lossy().into(),
     });
 
+    let metadata = match detected {
+        true => Some(Arc::new(manager.detect(&url).await.unwrap())),
+        false => None,
+    };
     let id = manager
         .start_download(StartParams {
             url: url.clone(),
             selected_format: "best".into(),
+            metadata,
             ..Default::default()
         })
         .await

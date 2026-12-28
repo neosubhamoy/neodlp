@@ -24,71 +24,49 @@ export default defineConfig({
 			},
 		},
 	}),
-	manifest: ({ browser }) => {
-		const manifest = {
+	manifest: ({ browser, manifestVersion }) => {
+		// Only asked for when detection is turned on. As a required permission, Chrome would turn the
+		// extension off for everyone who has it until they agree.
+		const allSites = ["<all_urls>"];
+		return {
 			name: "Neo Downloader Plus",
 			description: "Neo Downloader Plus Browser Integration",
 			homepage_url: "https://neodlp.neosubhamoy.com",
 			version: "0.4.6",
-			permissions: ["tabs", "storage", "contextMenus", "nativeMessaging"],
-		};
-		if (browser === "chrome") {
-			return {
-				...manifest,
+			permissions: [
+				"tabs",
+				"storage",
+				"contextMenus",
+				"nativeMessaging",
+				"scripting",
+			],
+			...(manifestVersion === 2
+				? { optional_permissions: allSites }
+				: { optional_host_permissions: allSites }),
+			...(browser === "chrome" && {
 				key: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAntUIxtZKYDil4qeQzS0anabCsEd/cUTR5gf9xShEXob54sSnbkUfG2+8m2XpZA4E0ATSOqUkEIG5t1nBPRdxWYoBQ6NfoW6MNyZFFwte9aoqfSiA8PiuYrtujYOEExtLl+WyU/eY45ufYrMqWHyuhb4KrPuRyHGO/xcn6boHlP5DAVPwbCLALlXswNRwHvtZUJgVUJkUt8LE3LkX8RGn5sN0+jJtrocXq6byOq/RzDCC22fdbVXxYLDAg3+pwlyx2/po3EhMnG6E3vkcqlpIuGUVcVxcjMZq9nAMLDtiArgQXLvvKaTzFJ7C1iacTIYh8soqRHGXh0vaaRK4ttuSQQIDAQAB",
-				commands: {
-					_execute_action: {
-						suggested_key: {
-							default: "Alt+Shift+N",
-						},
-					},
-					"neodlp:quick-search": {
-						description: "Quick Search",
-						suggested_key: {
-							default: "Alt+Shift+Q",
-						},
-					},
-				},
-			};
-		} else if (browser === "firefox") {
-			return {
-				...manifest,
+			}),
+			...(browser === "firefox" && {
 				browser_specific_settings: {
 					gecko: {
 						id: "neodlp@neosubhamoy.com",
 					},
 				},
-				commands: {
-					_execute_browser_action: {
+			}),
+			commands: {
+				[browser === "firefox" ? "_execute_browser_action" : "_execute_action"]:
+					{
 						suggested_key: {
 							default: "Alt+Shift+N",
 						},
 					},
-					"neodlp:quick-search": {
-						description: "Quick Search",
-						suggested_key: {
-							default: "Alt+Shift+Q",
-						},
+				"neodlp:quick-search": {
+					description: "Quick Search",
+					suggested_key: {
+						default: "Alt+Shift+Q",
 					},
 				},
-			};
-		} else {
-			return {
-				...manifest,
-				commands: {
-					_execute_action: {
-						suggested_key: {
-							default: "Alt+Shift+N",
-						},
-					},
-					"neodlp:quick-search": {
-						description: "Quick Search",
-						suggested_key: {
-							default: "Alt+Shift+Q",
-						},
-					},
-				},
-			};
-		}
+			},
+		};
 	},
 });

@@ -45,6 +45,7 @@ use neodlp_app::widgets::choice_card::ChoiceCard;
 use neodlp_app::widgets::number_input::NumberInput;
 use neodlp_app::widgets::pagination_bar::pagination_bar;
 use neodlp_app::widgets::sliding_button::SlidingButton;
+use neodlp_core::detect::Detected;
 use neodlp_core::downloader::manager::{Paths, StartParams};
 use neodlp_core::kv::KvPairs;
 use neodlp_core::links::Browser;
@@ -189,7 +190,13 @@ impl Backend for Pictures {
     fn file_exists(&self, _: &std::path::Path) -> Reply<bool> {
         std::future::ready(false).boxed()
     }
-    fn answer_extension(&self, _: String) {
+    fn detect(&self, _: &str) -> Reply<Result<Detected, String>> {
+        unimplemented!()
+    }
+    fn detected(&self, _: &str) -> Option<Detected> {
+        None
+    }
+    fn answer_extension(&self, _: u64, _: String) {
         unimplemented!()
     }
     fn shutdown(&self) -> Reply<()> {

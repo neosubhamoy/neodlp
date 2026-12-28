@@ -154,6 +154,16 @@ impl Downloader {
         cx.notify();
     }
 
+    /// Shows a video that is known already, as if it had been searched for.
+    pub fn show(&mut self, found: Found, selection: Selection, cx: &mut Context<Self>) {
+        self.cancel_search(cx);
+        self.url = found.media.webpage_url.clone().unwrap_or_default();
+        self.edited = true;
+        self.found = Some(found);
+        self.selection = selection;
+        cx.notify();
+    }
+
     fn finish_search(&mut self, answer: Result<Media, String>, cx: &mut Context<Self>) {
         self.searching = None;
         match answer {

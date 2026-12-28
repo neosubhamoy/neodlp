@@ -2,6 +2,7 @@
 //! the tray loses nothing. Views observe the entities they show.
 
 use crate::backend::Backend;
+use crate::frame::chosen::ChosenVideo;
 use crate::images::Images;
 use crate::pages::downloader::state::Downloader;
 use crate::pages::library::state::Library;
@@ -43,6 +44,7 @@ pub struct AppState {
     pub logs: Entity<Logs>,
     pub tools: Entity<Tools>,
     pub downloader: Entity<Downloader>,
+    pub chosen: Entity<ChosenVideo>,
     pub library: Entity<Library>,
     pub settings_view: Entity<SettingsView>,
     pub toasts: Entity<Toasts>,
@@ -64,6 +66,7 @@ impl AppState {
             logs: cx.new(|_| Logs::default()),
             tools: cx.new(|_| Tools::default()),
             downloader: cx.new(|_| Downloader::default()),
+            chosen: cx.new(|_| ChosenVideo::default()),
             library: cx.new(|_| Library::default()),
             settings_view: cx.new(|_| SettingsView::default()),
             toasts: cx.new(|_| Toasts::default()),

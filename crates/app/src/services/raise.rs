@@ -23,7 +23,14 @@ mod kwin {
 
     /// The id, text, icon, kind, relevance and more of a window. The kind has a sign in some
     /// versions.
-    type Match<Kind> = (String, String, String, Kind, f64, HashMap<String, OwnedValue>);
+    type Match<Kind> = (
+        String,
+        String,
+        String,
+        Kind,
+        f64,
+        HashMap<String, OwnedValue>,
+    );
 
     pub fn raise(process: u32) -> zbus::Result<()> {
         let bus = Connection::session()?;
