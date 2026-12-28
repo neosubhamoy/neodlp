@@ -445,7 +445,8 @@ def uninstall(kind):
         run(*({"deb": ["apt-get", "remove", "-y", "neo-dlp"], "rpm": ["dnf", "remove", "-y", "neo-dlp"]}[kind]))
     # The NSIS uninstaller goes on in a copy of itself.
     wait_for(lambda: not installed_versions(kind), 60, "It is still installed")
-    shutil.rmtree(CONFIG, ignore_errors=True)
+    # Windows may keep a file open for a moment, and the next test wants to start without data.
+    wait_for(lambda: shutil.rmtree(CONFIG, ignore_errors=True) or not CONFIG.exists(), 60, f"Could not delete {CONFIG}")
 
 
 def main(kind, way, folder, tool=None):
