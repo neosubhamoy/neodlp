@@ -12,6 +12,7 @@ use crate::ui::dialog::{
 use crate::ui::theme::{UiTheme, primitives::text};
 use crate::widgets::choice_card::creator;
 use crate::widgets::thumbnail::Thumbnail;
+use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Subscription, TestSupportExt as _, Window, div};
 use neodlp_core::detect::Detected;
@@ -181,11 +182,16 @@ fn popup(_: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let details = div()
         .flex()
         .gap(theme.space(3.))
-        .child(div().flex_none().w(theme.space(40.)).child(Thumbnail::new(
-            "chosen-thumbnail",
-            video.thumbnail.clone(),
-            ImageSize::Small,
-        )))
+        .child(
+            div().flex_none().w(theme.space(40.)).child(
+                Thumbnail::new(
+                    "chosen-thumbnail",
+                    video.thumbnail.clone(),
+                    ImageSize::Small,
+                )
+                .radius(theme.radius.lg),
+            ),
+        )
         .child(
             div()
                 .flex_1()
@@ -199,7 +205,18 @@ fn popup(_: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
                         .child(summary.title.clone()),
                 )
                 .children(creator)
-                .children(duration.map(|d| small().child(format::duration_string(d)))),
+                .children(duration.map(|duration| {
+                    small()
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(2.))
+                        .child(
+                            lucide(LucideIcon::Clock)
+                                .size(theme.space(4.))
+                                .text_color(theme.colors.muted_foreground),
+                        )
+                        .child(format::duration_string(duration))
+                })),
         );
     let quality = div()
         .id("chosen-quality")

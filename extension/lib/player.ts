@@ -79,16 +79,16 @@ export function mainPlayer(players: PlayerFacts[], view: Viewport) {
 	return best;
 }
 
-/** Distances from the right and bottom edges of the window: at the player's bottom right. */
+export const BUTTON_HEIGHT = 34;
+
+/** Distances from the right and top edges of the window: at the player's top right. */
 export function buttonPlace(player: PlayerFacts, view: Viewport) {
 	const right = view.width - Math.min(player.right, view.width);
-	const bottom = view.height - Math.min(player.bottom, view.height);
 	if (player.kind === "audio") {
-		return { right, bottom: view.height - player.top + 6 };
+		// It has no room to spare, so the button goes above it.
+		return { right, top: Math.max(player.top - BUTTON_HEIGHT - 6, 0) };
 	}
-	// Above the player's own controls, if there is room.
-	const controls = player.bottom - player.top > 240 ? 64 : 8;
-	return { right: right + 12, bottom: bottom + controls };
+	return { right: right + 8, top: Math.max(player.top, 0) + 8 };
 }
 
 /** Only files the player loads itself have an address of their own. */

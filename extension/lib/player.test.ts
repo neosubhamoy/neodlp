@@ -49,18 +49,18 @@ describe("mainPlayer", () => {
 });
 
 describe("buttonPlace", () => {
-	it("is at the bottom right, above the controls", () => {
-		expect(buttonPlace(player(), view)).toEqual({ right: 272, bottom: 404 });
+	it("is at the top right", () => {
+		expect(buttonPlace(player(), view)).toEqual({ right: 268, top: 108 });
 	});
 
 	it("stays on the screen", () => {
-		const large = player({ right: 1200, bottom: 900 });
-		expect(buttonPlace(large, view)).toEqual({ right: 12, bottom: 64 });
+		const large = player({ top: -50, right: 1200, bottom: 700 });
+		expect(buttonPlace(large, view)).toEqual({ right: 8, top: 8 });
 	});
 
 	it("is above an audio player", () => {
 		const audio = player({ kind: "audio", bottom: 154, controls: true });
-		expect(buttonPlace(audio, view)).toEqual({ right: 260, bottom: 706 });
+		expect(buttonPlace(audio, view)).toEqual({ right: 260, top: 60 });
 	});
 });
 

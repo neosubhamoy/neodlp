@@ -1,3 +1,4 @@
+import { BUTTON_HEIGHT } from "@/lib/player";
 import type { Video, VideoFormat } from "@/types/index";
 
 /** The page's own rules can't reach in here, and its scripts can't see it. */
@@ -9,7 +10,7 @@ const STYLE = `
 .root:hover, .root:focus-within, .root.open, .root.busy { opacity: 1; }
 button { font: inherit; color: inherit; background: none; border: 0; margin: 0; cursor: pointer; }
 button:focus-visible { outline: 2px solid #8b8bff; outline-offset: -2px; }
-.group { display: flex; height: 34px; border-radius: 9px; overflow: hidden; background: #18181b;
+.group { display: flex; height: ${BUTTON_HEIGHT}px; border-radius: 9px; overflow: hidden; background: #18181b;
 	border: 1px solid #3f3f46; box-shadow: 0 2px 10px rgb(0 0 0 / .4); }
 .group button { display: flex; align-items: center; gap: 7px; padding: 0 11px; font-weight: 500; }
 .group button:hover { background: #27272a; }
@@ -18,7 +19,15 @@ svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; s
 	stroke-linecap: round; stroke-linejoin: round; }
 .menu { position: absolute; right: 0; width: 290px; overflow-y: auto; overscroll-behavior: contain;
 	padding: 5px; border-radius: 11px; background: #18181b; border: 1px solid #3f3f46;
-	box-shadow: 0 6px 24px rgb(0 0 0 / .5); }
+	box-shadow: 0 6px 24px rgb(0 0 0 / .5); color-scheme: dark; }
+.menu::-webkit-scrollbar { width: 6px; }
+.menu::-webkit-scrollbar-track { background: transparent; margin: 6px 0; }
+.menu::-webkit-scrollbar-thumb { background: #52525b; border-radius: 3px; }
+.menu::-webkit-scrollbar-thumb:hover { background: #71717a; }
+/* Firefox. Chrome would ignore the rules above if it saw these. */
+@supports not selector(::-webkit-scrollbar) {
+	.menu { scrollbar-width: thin; scrollbar-color: #52525b transparent; }
+}
 .above { bottom: 40px; } .below { top: 40px; }
 .menu[hidden] { display: none; }
 .heading { padding: 7px 8px 3px; font-size: 11px; color: #a1a1aa; }
@@ -72,7 +81,7 @@ interface Actions {
 export class DownloadButton {
 	private readonly host = document.createElement("neodlp-button");
 	private readonly root = element("div", "root");
-	private readonly menu = element("div", "menu above");
+	private readonly menu = element("div", "menu below");
 	private readonly label = element("span", "", "Download");
 	private readonly more = element("button", "more");
 	private busy = false;
@@ -128,11 +137,7 @@ export class DownloadButton {
 	}
 
 	private item(format: VideoFormat) {
-		const item = element(
-			"button",
-			"item",
-			format.id === "best" ? "Best quality" : format.title,
-		);
+		const item = element("button", "item", format.title);
 		item.append(
 			element(
 				"span",
@@ -195,9 +200,9 @@ export class DownloadButton {
 		this.busy = false;
 	}
 
-	show(place: { right: number; bottom: number }) {
+	show(place: { right: number; top: number }) {
 		this.root.style.right = `${place.right}px`;
-		this.root.style.bottom = `${place.bottom}px`;
+		this.root.style.top = `${place.top}px`;
 		// Some pages replace everything they contain.
 		if (!this.host.isConnected) document.documentElement.append(this.host);
 	}
