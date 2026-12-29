@@ -53,6 +53,10 @@ pub struct DownloadConfig {
     pub custom_command: Option<String>,
     /// `[start, end]` in seconds.
     pub trim_stamps: Option<Vec<f64>>,
+    /// Cuts exactly at `trim_stamps` by encoding the part again, not at the closest keyframes.
+    pub precise_cuts: bool,
+    /// Keeps only the sound of a stream that has a picture too.
+    pub extract_audio: bool,
 }
 
 /// What was persisted for a paused/queued download, so a resume reproduces the original options.
@@ -72,8 +76,9 @@ pub struct ResumeState {
     pub sponsorblock_remove: Option<String>,
     pub sponsorblock_mark: Option<String>,
     pub use_aria2: bool,
-    /// `"start,end"`
+    /// `"start,end"`, or `"start,end,precise"`
     pub trim_stamps: Option<String>,
     /// `None` for downloads stored before this was recorded; the current setting applies then.
     pub always_reencode_video: Option<bool>,
+    pub extract_audio: bool,
 }

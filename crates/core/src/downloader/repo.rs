@@ -346,6 +346,15 @@ impl Repo {
         Ok(())
     }
 
+    pub async fn update_file_size(&self, id: &str, size: i64) -> Result<()> {
+        sqlx::query("UPDATE downloads SET filesize = ?2 WHERE download_id = ?1")
+            .bind(id)
+            .bind(size)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn update_file_path(&self, id: &str, filepath: &str, ext: &str) -> Result<()> {
         sqlx::query("UPDATE downloads SET filepath = ?2, ext = ?3 WHERE download_id = ?1")
             .bind(id)

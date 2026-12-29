@@ -385,6 +385,10 @@ fn tools() -> Value {
                     "properties": {
                         "start": { "type": "number", "minimum": 0 },
                         "end": { "type": "number", "minimum": 0 },
+                        "precise": {
+                            "type": "boolean",
+                            "description": "Cuts exactly there instead of up to some seconds earlier. Much slower, as the part is encoded again",
+                        },
                     },
                     "required": ["start", "end"],
                     "additionalProperties": false,

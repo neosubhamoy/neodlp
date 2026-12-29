@@ -12,7 +12,7 @@ const SHOW: &str = "Show NeoDLP";
 const QUIT: &str = "Quit";
 
 /// The icon as RGBA and its side length.
-fn icon() -> (Vec<u8>, u32) {
+pub fn icon() -> (Vec<u8>, u32) {
     let file = std::io::Cursor::new(include_bytes!("../../assets/icon.png"));
     let mut reader = png::Decoder::new(file)
         .read_info()

@@ -222,7 +222,7 @@ async fn formats_can_be_named_and_joined() {
 async fn options_reach_the_download() {
     let params = started(json!({
         "url": "https://a.b/video", "output_format": "mkv", "subtitles": ["en"], "embed_metadata": true,
-        "trim": { "start": 5, "end": 61 },
+        "trim": { "start": 5, "end": 61, "precise": true },
     }))
     .await
     .unwrap();
@@ -236,6 +236,7 @@ async fn options_reach_the_download() {
         (config.embed_thumbnail, config.trim_stamps),
         (None, Some(vec![5.0, 61.0]))
     );
+    assert!(config.precise_cuts);
 }
 
 #[tokio::test]

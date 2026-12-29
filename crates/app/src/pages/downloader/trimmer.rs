@@ -7,14 +7,17 @@ use crate::ui::dialog::{
     DialogHandle, dialog_close, dialog_description, dialog_header, dialog_popup, dialog_title,
     dialog_with,
 };
+use crate::ui::label::{OnChange, label_for};
 use crate::ui::slider::Slider;
+use crate::ui::switch::Switch;
 use crate::ui::theme::{UiTheme, primitives::text};
 use crate::widgets::number_input::{Changed, NumberInput};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FontWeight, KeyDownEvent, Subscription, Window, div};
+use gpui_kit::{App, Context, Div, Entity, FontWeight, KeyDownEvent, Subscription, Window, div};
 use neodlp_core::logic::format;
 use neodlp_core::logic::media::Media;
 use neodlp_core::logic::selection::Trim;
+use std::rc::Rc;
 
 pub struct Trimmer {
     dialog: DialogHandle,
@@ -105,6 +108,39 @@ impl Trimmer {
     }
 }
 
+fn precise_cuts(on: bool, set: OnChange, cx: &App) -> Div {
+    let theme = UiTheme::read(cx);
+    let (id, name) = ("precise-cuts", "Precise Cuts");
+    let toggle = set.clone();
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(theme.space(4.))
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(theme.space(1.))
+                .child(label_for(id, name, on, false, toggle, cx))
+                .child(
+                    text::xs(div(), theme)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(
+                            "Cut exactly at the chosen times instead of up to some seconds \
+                             earlier. Much slower, as that part is re-encoded.",
+                        ),
+                ),
+        )
+        .child(
+            Switch::new(id)
+                .aria_label(name)
+                .checked(on)
+                .on_change(move |on, window, cx| set(on, window, cx)),
+        )
+}
+
 /// The video that is trimmed.
 fn video(state: &Downloader) -> Option<&Media> {
     let media = &state.found()?.media;
@@ -134,6 +170,14 @@ impl Render for Trimmer {
         let others = cx.listener(Self::key);
         let slide =
             cx.listener(|this, values: &[f64; 2], _, cx| this.set(values[0], values[1], cx));
+        let precise = self.downloader.read(cx).selection().config.precise_cuts;
+        let downloader = self.downloader.clone();
+        let set_precise: OnChange = Rc::new(move |on, _, cx| {
+            let on = *on;
+            downloader.update(cx, |downloader, cx| {
+                downloader.select(|selection| selection.config.precise_cuts = on, cx)
+            })
+        });
         let dialog = dialog_with(
             "trimmer",
             &self.dialog,
@@ -179,6 +223,7 @@ impl Render for Trimmer {
                         )
                         .child(times)
                         .child(div().py(theme.space(1.)).child(slider))
+                        .child(precise_cuts(precise, set_precise, cx))
                 });
                 dialog_popup("trimmer-popup", "Trimmer", cx)
                     .child(
@@ -214,6 +259,22 @@ mod tests {
             let config = &app.downloader.read(cx).selection().config;
             config.trim_stamps.clone()
         })
+    }
+
+    #[gpui_kit::test]
+    fn cuts_are_only_precise_on_request(cx: &mut TestAppContext) {
+        let (app, _, cx) = open_found(video(), cx);
+        cx.update(|window, cx| window.click("open-trimmer", cx));
+        settle(cx);
+        let precise = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| app.downloader.read(cx).selection().config.precise_cuts)
+        };
+        assert!(!precise(cx));
+        for (click, expected) in [("precise-cuts", true), ("precise-cuts-label", false)] {
+            cx.update(|window, cx| window.click(click, cx));
+            settle(cx);
+            assert_eq!(precise(cx), expected);
+        }
     }
 
     #[gpui_kit::test]

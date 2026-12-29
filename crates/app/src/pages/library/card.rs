@@ -1,4 +1,4 @@
-//! What finished and unfinished downloads have in common.
+//! A download as a card, finished or not.
 
 use crate::images::{ImageSize, Picture};
 use crate::state::AppState;
@@ -18,10 +18,18 @@ pub fn part(name: &str, download: &DownloadState) -> SharedString {
     format!("{name}-{}", download.record.download_id).into()
 }
 
-/// The picture and the file's type on the left, `details` over `buttons` on the right.
-pub fn card(download: &DownloadState, details: Div, buttons: Div, cx: &mut App) -> AnyElement {
+/// The picture and the file's type on the left, `details` over `buttons` on the right. `select`
+/// comes before all that.
+pub fn card(
+    download: &DownloadState,
+    select: Option<AnyElement>,
+    details: Div,
+    buttons: Div,
+    cx: &mut App,
+) -> AnyElement {
     let picture = picture(download, cx);
     let theme = UiTheme::read(cx);
+    let selectable = select.is_some();
     let column = || {
         div()
             .min_w_0()
@@ -40,9 +48,13 @@ pub fn card(download: &DownloadState, details: Div, buttons: Div, cx: &mut App) 
         .rounded(theme.radius.lg)
         .border_1()
         .border_color(theme.colors.border)
+        .children(select)
         .child(
             column()
                 .w(relative(0.3))
+                .when(selectable, |column| {
+                    column.flex_none().w(relative(0.25)).min_w(theme.space(36.))
+                })
                 .child(picture)
                 .child(file_label(download, cx)),
         )
@@ -117,14 +129,18 @@ fn behind(download: &DownloadState, layer: StackLayer, cx: &mut App) -> Div {
         )
 }
 
-fn file_label(download: &DownloadState, cx: &App) -> Div {
-    let theme = UiTheme::read(cx);
-    let icon = match Kind::of(download) {
+pub fn kind_icon(download: &DownloadState) -> LucideIcon {
+    match Kind::of(download) {
         Kind::Playlist => LucideIcon::ListVideo,
         Kind::Video => LucideIcon::Video,
         Kind::Audio => LucideIcon::Music,
         Kind::Unknown => LucideIcon::File,
-    };
+    }
+}
+
+fn file_label(download: &DownloadState, cx: &App) -> Div {
+    let theme = UiTheme::read(cx);
+    let icon = kind_icon(download);
     let label = library::file_label(download);
     let processing = label.is_none() && download.record.download_status == "starting";
     let primary = theme.colors.primary;

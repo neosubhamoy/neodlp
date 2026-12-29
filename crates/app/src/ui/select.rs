@@ -5,7 +5,7 @@ use super::{
     tag::Tag,
     theme::{
         UiText, UiTheme, apply_style, locale,
-        primitives::{control, focus, surface},
+        primitives::{control, surface},
     },
 };
 use gpui_icons::{LucideIcon, lucide};
@@ -837,7 +837,6 @@ impl Render for SelectState {
         if editing && self.multiple {
             self.sync_placeholder(window, cx);
         }
-        let focused = self.focus_handle(cx).is_focused(window) && !self.disabled;
         let accessibility_label = if self.invalid {
             locale::text(cx, UiText::InvalidSelection(self.label.clone()))
         } else {
@@ -882,13 +881,6 @@ impl Render for SelectState {
                     colors.destructive
                 } else {
                     colors.input
-                })
-                .when(focused, |d| {
-                    d.border_color(if self.invalid {
-                        colors.destructive
-                    } else {
-                        colors.ring
-                    })
                 })
                 .bg(colors.background)
                 .pr(theme.space(1.))
@@ -958,8 +950,7 @@ impl Render for SelectState {
                 .h(theme.space(9.))
                 .pl(theme.space(2.5))
                 .pr(theme.space(2.));
-            let trigger = control::frame(trigger, &theme, self.invalid);
-            focus::field_shown(trigger, &theme, focused, self.invalid)
+            control::frame(trigger, &theme, self.invalid)
                 .text_color(if has_value {
                     colors.foreground
                 } else {

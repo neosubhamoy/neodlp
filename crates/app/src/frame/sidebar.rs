@@ -50,13 +50,14 @@ impl RenderOnce for Sidebar {
         let item = |page: Page| NavItem {
             page,
             open,
-            badge: (page == Page::Library && settled)
+            badge: (page == Page::Queue && settled)
                 .then(|| app.downloads.read(cx).ongoing())
                 .filter(|ongoing| *ongoing > 0),
         };
         let update = app.tools.read(cx).app_update.clone();
-        let (downloader, library, settings) = (
+        let (downloader, queue, completed, settings) = (
             item(Page::Downloader),
+            item(Page::Queue),
             item(Page::Library),
             item(Page::Settings),
         );
@@ -83,7 +84,8 @@ impl RenderOnce for Sidebar {
                     .gap(theme.space(1.))
                     .p(theme.space(2.))
                     .child(downloader)
-                    .child(library),
+                    .child(queue)
+                    .child(completed),
             )
             .child(
                 div()
@@ -228,6 +230,7 @@ mod tests {
     fn the_items_switch_pages(cx: &mut TestAppContext) {
         let (_, app, cx) = open_window(cx);
         for (id, page) in [
+            ("nav-queue", Page::Queue),
             ("nav-library", Page::Library),
             ("nav-settings", Page::Settings),
             ("nav-downloader", Page::Downloader),
@@ -319,10 +322,10 @@ mod tests {
         cx.update(|window, _| assert!(window.try_find("sidebar").is_none()));
         cx.update(|window, cx| window.click("toggle-sidebar", cx));
         settle(cx);
-        cx.update(|window, cx| window.click("nav-library", cx));
+        cx.update(|window, cx| window.click("nav-queue", cx));
         settle(cx);
         cx.update(|window, cx| {
-            assert_eq!(*app.page.read(cx), Page::Library);
+            assert_eq!(*app.page.read(cx), Page::Queue);
             assert!(window.try_find("sidebar").is_none(), "out of the way again");
             assert!(app.sidebar.read(cx).open, "wide windows are not affected");
         });

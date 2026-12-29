@@ -83,6 +83,20 @@ impl AppState {
         cx.global::<Self>().clone()
     }
 
+    pub fn go_to(&self, page: Page, cx: &mut App) {
+        self.page.update(cx, |current, cx| {
+            *current = page;
+            cx.notify();
+        });
+    }
+
+    /// After a download was started, if the user wants to be taken there.
+    pub fn show_queue_after_start(&self, cx: &mut App) {
+        if self.settings.read(cx).values.open_queue_on_start {
+            self.go_to(Page::Queue, cx);
+        }
+    }
+
     /// Adds a line to the log viewer and the log file.
     pub fn log(&self, level: LogLevel, source: &str, message: impl Into<String>, cx: &mut App) {
         let message = message.into();
@@ -310,6 +324,8 @@ pub struct Sidebar {
 pub enum Page {
     #[default]
     Downloader,
+    /// What runs, waits, was paused or failed.
+    Queue,
     Library,
     Settings,
 }

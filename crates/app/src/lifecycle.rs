@@ -272,7 +272,7 @@ pub fn extension_request(id: u64, request: &Value, cx: &mut App) {
                 app.chosen
                     .update(cx, |chosen, cx| chosen.offer(detected, text("format"), cx))
             });
-            // The extension then asks for a search instead.
+            // The extension then looks it up again.
             if !offered {
                 return answer(failure("expired"));
             }
@@ -1198,7 +1198,7 @@ mod tests {
         assert_eq!(cx.update(|cx| quit_stage(cx)), Quit::Done);
     }
 
-    /// Windows presses the buttons itself and macOS has its own.
+    /// GNOME on Wayland doesn't draw frames.
     #[cfg(target_os = "linux")]
     #[gpui_kit::test]
     fn the_title_bar_closes_the_window(cx: &mut TestAppContext) {

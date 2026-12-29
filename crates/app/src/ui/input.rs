@@ -8,7 +8,7 @@ use super::menu::MenuItem;
 use super::menu::MenuState;
 use super::theme::{
     UiText, UiTheme, locale,
-    primitives::{control, disabled, focus},
+    primitives::{control, disabled},
 };
 pub use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::base::{
@@ -943,12 +943,7 @@ impl InputCore {
             .px(theme.space(2.5))
             .text_color(theme.colors.foreground);
         let root = if self.bordered {
-            focus::field_shown(
-                control::frame(root, theme, self.invalid),
-                theme,
-                focused,
-                self.invalid,
-            )
+            control::frame(root, theme, self.invalid)
         } else {
             super::theme::primitives::text::sm(root, theme)
         };

@@ -12,7 +12,7 @@ use gpui_kit::{App, Div, SharedString, Stateful, div};
 /// [`alert_dialog_with`](crate::ui::alert_dialog::alert_dialog_with), whose `on_ok` does the work.
 pub fn question(
     id: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     text: &'static str,
     yes: &'static str,
     icon: Option<LucideIcon>,
@@ -20,8 +20,9 @@ pub fn question(
     cx: &App,
 ) -> Stateful<Div> {
     let theme = UiTheme::read(cx);
+    let title = title.into();
     let part = |name: &str| SharedString::from(format!("{id}-{name}"));
-    dialog_popup(part("popup"), title, cx)
+    dialog_popup(part("popup"), title.clone(), cx)
         .max_w(theme.space(80.))
         .child(
             div()

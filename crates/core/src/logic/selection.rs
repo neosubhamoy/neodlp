@@ -7,6 +7,7 @@ use super::media::{Format, Media, MediaKind, Subtitles};
 use crate::downloader::manager::StartParams;
 use crate::downloader::model::{DownloadConfig, FileType};
 use crate::downloader::settings::DownloadSettings;
+use crate::downloader::video::extracted_ext;
 
 /// The format id that leaves the choice to yt-dlp.
 pub const BEST: &str = "best";
@@ -166,6 +167,8 @@ pub enum DownloadMode {
     Selective,
     /// One video stream merged with one or more audio streams.
     Combine,
+    /// Only the sound of a stream that has both.
+    Extract,
 }
 
 /// What the user has picked on the downloader page.
@@ -176,6 +179,8 @@ pub struct Selection {
     pub format: String,
     pub combine_video: String,
     pub combine_audios: Vec<String>,
+    /// The format whose sound is extracted.
+    pub extract: String,
     pub subtitles: Vec<String>,
     /// 1-based positions; never empty.
     pub playlist_items: Vec<u32>,
@@ -189,6 +194,7 @@ impl Default for Selection {
             format: BEST.into(),
             combine_video: String::new(),
             combine_audios: Vec::new(),
+            extract: String::new(),
             subtitles: Vec::new(),
             playlist_items: vec![1],
             config: DownloadConfig::default(),
@@ -218,6 +224,11 @@ impl Selection {
         self.config = DownloadConfig::default();
     }
 
+    pub fn choose_extract(&mut self, format_id: &str) {
+        self.extract = format_id.into();
+        self.config = DownloadConfig::default();
+    }
+
     /// Other videos have other formats, so everything but the mode starts over. Deselecting the
     /// last video is ignored.
     pub fn choose_playlist_items(&mut self, positions: Vec<u32>) {
@@ -228,9 +239,11 @@ impl Selection {
 
     /// Whether the streams to download are picked, which the trimmer and configuration need too.
     pub fn is_complete(&self) -> bool {
-        !self.format.is_empty()
-            && (self.mode != DownloadMode::Combine
-                || (!self.combine_video.is_empty() && !self.combine_audios.is_empty()))
+        match self.mode {
+            DownloadMode::Selective => !self.format.is_empty(),
+            DownloadMode::Combine => !self.combine_video.is_empty() && !self.combine_audios.is_empty(),
+            DownloadMode::Extract => !self.extract.is_empty(),
+        }
     }
 
     /// The output format forced for this download.
@@ -270,7 +283,7 @@ pub struct Summary {
     pub title: String,
     /// e.g. `Auto - WEBM (1920x1080) HDR10 • ESUB • 12.00 MB`
     pub text: String,
-    /// Of the format chosen in selective mode.
+    /// Of the format chosen in selective mode, and audio if that is extracted.
     pub file_type: FileType,
     pub can_start: bool,
     /// Estimates; 0 when unknown.
@@ -298,34 +311,49 @@ impl Summary {
         selection: &Selection,
         settings: &DownloadSettings,
     ) -> Self {
-        let format = choices.find(&selection.format);
-        let file_type = FileType::from_codecs(
-            format.and_then(|f| f.vcodec.as_deref()),
-            format.and_then(|f| f.acodec.as_deref()),
-        );
+        let extract = selection.mode == DownloadMode::Extract;
+        let format = if extract {
+            choices.combined.iter().find(|format| format.format_id == selection.extract)
+        } else {
+            choices.find(&selection.format)
+        };
+        let file_type = if extract {
+            FileType::Audio
+        } else {
+            FileType::from_codecs(
+                format.and_then(|f| f.vcodec.as_deref()),
+                format.and_then(|f| f.acodec.as_deref()),
+            )
+        };
         let audios: Vec<&Format> =
             choices.all().filter(|f| selection.combine_audios.contains(&f.format_id)).collect();
 
-        let (description, has_streams, missing) = if selection.mode == DownloadMode::Combine {
-            let video = choices.find(&selection.combine_video);
-            (
-                describe_combined(video, &audios, selection, settings),
-                selection.is_complete(),
-                "Choose a video and audio streams to combine",
-            )
-        } else {
-            (
+        let (description, has_streams, missing) = match selection.mode {
+            DownloadMode::Combine => {
+                let video = choices.find(&selection.combine_video);
+                (
+                    describe_combined(video, &audios, selection, settings),
+                    selection.is_complete(),
+                    "Choose a video and audio streams to combine",
+                )
+            }
+            DownloadMode::Selective => (
                 describe_single(format, file_type, selection, settings),
                 format.is_some(),
                 "Select a stream to download",
-            )
+            ),
+            DownloadMode::Extract => (
+                describe_extracted(format, selection, settings),
+                format.is_some(),
+                "Select a stream to extract the audio from",
+            ),
         };
         let sponsorblock =
             settings.use_sponsorblock || forced(selection.config.sponsorblock.as_deref().unwrap_or("")).is_some();
         let text = if has_streams {
             let mut parts = vec![format!("{} ({})", description.kind, description.resolution)];
             parts.extend(description.dynamic_range);
-            parts.extend((!selection.subtitles.is_empty()).then(|| "• ESUB".into()));
+            parts.extend((!extract && !selection.subtitles.is_empty()).then(|| "• ESUB".into()));
             parts.extend(sponsorblock.then(|| "• SPBLOCK".into()));
             parts.push(format!("• {}", description.size));
             parts.join(" ")
@@ -339,6 +367,7 @@ impl Summary {
             file_type,
             can_start: selection.is_complete()
                 && (selection.mode != DownloadMode::Combine || !audios.is_empty())
+                && (!extract || format.is_some())
                 && (!settings.use_custom_commands
                     || selection.config.custom_command.as_deref().is_some_and(|id| !id.is_empty())),
             total_tbr: description.tbr,
@@ -350,7 +379,10 @@ impl Summary {
     /// The request that starts what the bar describes.
     pub fn start_params(&self, media: &Media, selection: &Selection) -> StartParams {
         let is_playlist = media.kind == MediaKind::Playlist;
-        let selected_format = if selection.mode == DownloadMode::Combine {
+        let extract = selection.mode == DownloadMode::Extract;
+        let selected_format = if extract {
+            selection.extract.clone()
+        } else if selection.mode == DownloadMode::Combine {
             format!("{}+{}", selection.combine_video, selection.combine_audios.join("+"))
         } else if selection.format == BEST && !is_playlist {
             media.requested_downloads.first().map_or(BEST.into(), |format| format.format_id.clone())
@@ -366,11 +398,13 @@ impl Summary {
         StartParams {
             url: url.clone().unwrap_or_default(),
             selected_format,
-            download_config: selection.config.clone(),
-            selected_subtitles: Some(selection.subtitles.join(",")).filter(|codes| !codes.is_empty()),
+            download_config: DownloadConfig { extract_audio: extract, ..selection.config.clone() },
+            // Audio files have no place for subtitles.
+            selected_subtitles: Some(selection.subtitles.join(",")).filter(|codes| !extract && !codes.is_empty()),
             playlist_items: is_playlist
                 .then(|| items.iter().map(u32::to_string).collect::<Vec<_>>().join(",")),
-            override_tbr: estimated(self.total_tbr),
+            // The bitrate is mostly the picture's.
+            override_tbr: estimated(self.total_tbr).filter(|_| !extract),
             override_filesize: estimated(self.total_filesize).map(|total| total.round() as i64),
             metadata: None,
         }
@@ -418,6 +452,24 @@ fn describe_single(
         dynamic_range: notable_range(format),
         size: filesize.map_or(UNKNOWN_SIZE.into(), file_size),
         filesize: filesize.unwrap_or(0.0),
+    }
+}
+
+/// The size is that of the whole stream, which has to be loaded.
+fn describe_extracted(
+    format: Option<&Format>,
+    selection: &Selection,
+    settings: &DownloadSettings,
+) -> Description {
+    let single = describe_single(format, FileType::Audio, selection, settings);
+    let original = extracted_ext(format.and_then(|f| f.acodec.as_deref())).unwrap_or("audio");
+    let ext = selection.forced_format().or(forced(&settings.audio_format)).unwrap_or(original);
+    let source = if single.resolution == "unknown" { "video" } else { &single.resolution };
+    Description {
+        kind: format!("Extract - {}", ext.to_uppercase()),
+        resolution: format!("from {source}"),
+        dynamic_range: None,
+        ..single
     }
 }
 
@@ -651,7 +703,8 @@ mod tests {
     #[test]
     fn choosing_a_stream_or_mode_forgets_the_configuration_only() {
         type Change = fn(&mut Selection);
-        let changes: [Change; 4] = [
+        let changes: [Change; 5] = [
+            |s| s.choose_extract("18"),
             |s| s.choose_format("140"),
             |s| s.choose_combine_video("394"),
             |s| s.choose_combine_audios(vec!["140".into()]),
@@ -747,6 +800,42 @@ mod tests {
         let two = summary(&m, &combine("401", &["251", "140"]), &DownloadSettings::default());
         assert_eq!(two.text, "Combined - MP4 + 2 Audio (3840x2160 + 258.0 Kbps) • 5.37 KB");
         assert_eq!((two.total_tbr, two.total_filesize), (1058.0, 5500.0));
+    }
+
+    fn extract(format: &str) -> Selection {
+        Selection { mode: DownloadMode::Extract, extract: format.into(), ..Selection::default() }
+    }
+
+    #[test]
+    fn the_sound_of_a_stream_with_both_is_extracted() {
+        let m = youtube(streams());
+        let settings = DownloadSettings::default();
+        let mut s = extract("18");
+        s.subtitles = vec!["en".into()];
+        let bar = summary(&m, &s, &settings);
+        assert_eq!(bar.text, "Extract - M4A (from 640x360) • unknown filesize");
+        assert_eq!((bar.file_type, bar.can_start), (FileType::Audio, true));
+        let params = bar.start_params(&m, &s);
+        assert_eq!((params.selected_format.as_str(), params.selected_subtitles), ("18", None));
+        assert!(params.download_config.extract_audio);
+
+        let mp3 = DownloadSettings { audio_format: "mp3".into(), video_format: "mkv".into(), ..Default::default() };
+        assert!(summary(&m, &s, &mp3).text.starts_with("Extract - MP3 "));
+        s.config.output_format = Some("opus".into());
+        assert!(summary(&m, &s, &mp3).text.starts_with("Extract - OPUS "));
+
+        // The mode decides, not the configuration.
+        let selective = Selection { extract: "18".into(), ..Selection::default() };
+        assert!(!summary(&m, &selective, &settings).start_params(&m, &selective).download_config.extract_audio);
+    }
+
+    #[test]
+    fn only_streams_with_both_can_be_extracted() {
+        let m = youtube(streams());
+        for format in ["", "251", "401", "401+251", "best", "gone"] {
+            let bar = summary(&m, &extract(format), &DownloadSettings::default());
+            assert_eq!((bar.text.as_str(), bar.can_start), ("Select a stream to extract the audio from", false), "{format}");
+        }
     }
 
     #[test]

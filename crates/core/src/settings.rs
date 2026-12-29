@@ -50,6 +50,8 @@ pub struct Settings {
     pub websocket_port: u16,
     /// `best`, or the largest size of the video in previews, such as `1080`.
     pub preview_format: String,
+    /// Whether starting a download leads to the queue.
+    pub open_queue_on_start: bool,
 }
 
 /// On Linux an update asks for the password, except under Flatpak, which has a copy of its own.
@@ -72,6 +74,7 @@ impl Default for Settings {
             quit_on_close: false,
             websocket_port: 53511,
             preview_format: "best".into(),
+            open_queue_on_start: true,
         }
     }
 }
@@ -124,6 +127,7 @@ mod tests {
         expected["ytdlp_auto_update"] = updates_ytdlp_by_default(Platform::current(), is_flatpak()).into();
         // Newer than the Tauri app.
         expected["preview_format"] = "best".into();
+        expected["open_queue_on_start"] = true.into();
         assert_eq!(to_value(Settings::default()).unwrap(), expected);
     }
 

@@ -1,5 +1,6 @@
 //! gpuicn's theme with our versions of the shared styles. gpuicn draws shadcn's compact "Nova"
 //! style; the app looks like "Vega", which has medium corners and small shadows on its controls.
+//! Text fields and selects have no focus ring; the other controls show one for the keyboard.
 
 pub use gpuicn::theme::*;
 
@@ -89,28 +90,6 @@ pub mod primitives {
             } else {
                 element
             }
-        }
-    }
-
-    pub mod focus {
-        use super::super::{UiTheme, apply_style};
-        use gpui_kit::{StyleRefinement, Styled};
-        pub use gpuicn::theme::primitives::focus::*;
-
-        /// The same ring as around buttons; gpuicn gives fields a thinner one.
-        pub fn field_shown<T: Styled>(
-            element: T,
-            theme: &UiTheme,
-            focused: bool,
-            invalid: bool,
-        ) -> T {
-            if !focused {
-                return element;
-            }
-            let ring = ring_for(StyleRefinement::default(), theme, invalid);
-            // The ring is painted under the whole field, so the fill has to hide it.
-            let fill = theme.opaque(theme.control().background);
-            apply_style(element, &ring.bg(fill))
         }
     }
 

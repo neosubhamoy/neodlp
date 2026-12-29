@@ -9,7 +9,6 @@ use crate::ui::card::card;
 use crate::ui::select::{Select, SelectState};
 use crate::ui::spinner::Spinner;
 use crate::ui::theme::{UiTheme, primitives::text};
-use crate::ui::tooltip::{AnchoredTooltip as _, text_tooltip};
 use crate::widgets::logo::gradient_icon;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
@@ -156,48 +155,50 @@ pub fn server_state(
     }
 }
 
-/// How each of the servers for other programs is doing. They are switched in their tabs.
+/// How many of the servers for other programs run. Their tabs say more about each.
 pub fn integrations_card(cx: &App) -> Div {
     let theme = UiTheme::read(cx);
-    let states = text::xs(div(), theme)
-        .flex()
-        .flex_wrap()
-        .gap_x(theme.space(4.))
-        .children(Server::ALL.map(|server| server_line(server, cx)));
-    let lines = div().child("NeoDLP Integrations").child(states);
-    layout(LucideIcon::Radio, lines, div(), cx)
-}
-
-fn server_line(server: Server, cx: &App) -> impl IntoElement {
-    let theme = UiTheme::read(cx);
-    let (name, id) = match server {
-        Server::Extension => ("Extension", "extension-server-state"),
-        Server::Api => ("API", "api-server-state"),
-        Server::Mcp => ("MCP", "mcp-server-state"),
-    };
-    let status = server.status(cx);
-    let action = AppState::get(cx).settings_view.read(cx).action(server);
-    let (state, tone) = server_state(status, action);
-    let color = tone.color(theme);
-    let error = status.and_then(|status| status.error.clone());
-    // Colours alone don't tell everyone enough.
-    let hint = SharedString::from(error.unwrap_or_else(|| state.into()));
-    div()
-        .id(id)
+    let running = |server: &Server| server.status(cx).is_some_and(|status| status.running);
+    let active = Server::ALL.iter().filter(|server| running(server)).count();
+    let tone = if active > 0 { Tone::Good } else { Tone::Bad };
+    let label = SharedString::from(active_integrations(active));
+    let state = text::xs(div(), theme)
+        .id("active-integrations")
         .test_support()
-        .aria_label(SharedString::from(format!("{name}: {state}")))
+        .aria_label(label.clone())
         .flex()
         .items_center()
         .gap(theme.space(1.5))
-        .text_color(color)
-        .child(div().size(theme.space(1.5)).rounded_full().bg(color))
-        .child(name)
-        .anchored_tooltip(move |_, cx| text_tooltip(hint.clone(), cx))
+        .text_color(theme.colors.muted_foreground)
+        .child(
+            div()
+                .size(theme.space(1.5))
+                .rounded_full()
+                .bg(tone.color(theme)),
+        )
+        .child(label);
+    let lines = div().child("NeoDLP Integrations").child(state);
+    layout(LucideIcon::Radio, lines, div(), cx)
+}
+
+fn active_integrations(count: usize) -> String {
+    match count {
+        0 => "No active integrations".into(),
+        1 => "1 active integration".into(),
+        _ => format!("{count} active integrations"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_active_integrations_are_counted() {
+        assert_eq!(active_integrations(0), "No active integrations");
+        assert_eq!(active_integrations(1), "1 active integration");
+        assert_eq!(active_integrations(3), "3 active integrations");
+    }
 
     #[test]
     fn the_server_state_is_told_in_a_word() {

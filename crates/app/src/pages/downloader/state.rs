@@ -1,7 +1,7 @@
 //! What the downloader page is about: the search, what it found and what is selected of it. It
 //! outlives the window.
 
-use crate::state::{AppState, ToastKind};
+use crate::state::{AppState, Page, ToastKind};
 use gpui_kit::{App, Context, SharedString, Task};
 use neodlp_core::logic::media::Media;
 use neodlp_core::logic::selection::{Choices, Selection, Summary};
@@ -126,10 +126,13 @@ impl Downloader {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.starting = None;
+                let app = AppState::get(cx);
                 if let Err(e) = answer {
                     log::error!("Could not start the download: {e}");
                     let text = "There was an error initiating the download.";
-                    AppState::get(cx).toast(ToastKind::Error, "Failed to Start Download", text, cx);
+                    app.toast(ToastKind::Error, "Failed to Start Download", text, cx);
+                } else if *app.page.read(cx) == Page::Downloader {
+                    app.show_queue_after_start(cx);
                 }
                 cx.notify();
             });

@@ -95,6 +95,8 @@ struct ListRequest {
 struct Trim {
     start: f64,
     end: f64,
+    #[serde(default)]
+    precise: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -460,7 +462,7 @@ fn start_params(
     let trim_stamps = match &request.trim {
         None => None,
         Some(_) if is_playlist => return Err(Refusal::invalid("trim is only for single videos")),
-        Some(Trim { start, end }) => {
+        Some(Trim { start, end, .. }) => {
             let length = media.duration.unwrap_or(f64::INFINITY);
             if !(0.0 <= *start && start < end && *end <= length.ceil()) {
                 return Err(Refusal::invalid(
@@ -475,6 +477,7 @@ fn start_params(
         embed_metadata: request.embed_metadata,
         embed_thumbnail: request.embed_thumbnail,
         trim_stamps,
+        precise_cuts: request.trim.as_ref().is_some_and(|trim| trim.precise),
         ..DownloadConfig::default()
     };
 

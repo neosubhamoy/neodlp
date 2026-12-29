@@ -1,4 +1,4 @@
-//! The main window: its frame, its title bar and the page inside.
+//! The main window: its frame and the page inside.
 
 use crate::frame::chosen::ChosenDialog;
 use crate::frame::is_narrow;
@@ -8,8 +8,10 @@ use crate::frame::sidebar::Sidebar;
 use crate::frame::update::UpdateDialog;
 use crate::lifecycle;
 use crate::pages::downloader::DownloaderPage;
-use crate::pages::library::LibraryPage;
+use crate::pages::library::completed::CompletedPage;
+use crate::pages::library::queue::QueuePage;
 use crate::pages::settings::SettingsPage;
+use crate::services::tray;
 use crate::state::{AppState, Page, ToastKind};
 use crate::ui::theme::{UiTheme, follow_system};
 use crate::ui::toast::{Notice, ToastState};
@@ -17,16 +19,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, CursorStyle, Decorations, Div, Entity, FontWeight, KeyBinding, MouseButton,
     Pixels, ResizeEdge, Rgba, SharedString, Subscription, TestSupportExt as _, Tiling,
-    TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions,
-    div, px, relative, size, svg,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, div, px, relative,
+    size, svg,
 };
 use neodlp_core::paths::{APP_ID, APP_NAME};
+use std::sync::Arc;
 use std::time::Duration;
 
 gpui_kit::actions!(neodlp, [ToggleSidebar]);
 
-/// The title bar is ours except on macOS.
-const OWN_TITLE_BAR: bool = !cfg!(target_os = "macos");
 const RESIZE_EDGE: Pixels = px(5.);
 const RESIZE_CORNER: Pixels = px(12.);
 /// What happened longer ago than this while the window was closed is no longer news.
@@ -34,28 +35,38 @@ const RECENT: Duration = Duration::from_secs(10);
 
 /// `bounds` is where the window was before, if it was open already.
 pub fn options(bounds: Option<WindowBounds>, cx: &App) -> WindowOptions {
-    let initial = if OWN_TITLE_BAR {
-        size(px(1080.), px(680.))
-    } else {
+    let initial = if cfg!(target_os = "macos") {
         size(px(1067.), px(605.))
+    } else {
+        size(px(1080.), px(680.))
     };
-    // The desktop finds the app's name and icon through this.
+    // The desktop finds the app's name and icon through this. It is the name of the installed
+    // desktop file, for which KWin is strict about upper and lower case.
     let app_id = if AppState::get(cx).environment.flatpak {
         APP_ID
     } else {
-        "neodlp"
+        APP_NAME
     };
     WindowOptions {
         window_bounds: Some(bounds.unwrap_or_else(|| WindowBounds::centered(None, initial, cx))),
         titlebar: Some(TitlebarOptions {
             title: Some(APP_NAME.into()),
-            appears_transparent: OWN_TITLE_BAR,
-            traffic_light_position: None,
+            ..Default::default()
         }),
-        window_decorations: Some(WindowDecorations::Client),
+        window_decorations: Some(WindowDecorations::Server),
         app_id: Some(app_id.into()),
+        icon: icon(),
         ..Default::default()
     }
+}
+
+/// X11 has no way to find the icon through the app's id.
+fn icon() -> Option<Arc<image::RgbaImage>> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let (pixels, side) = tray::icon();
+    image::RgbaImage::from_raw(side, side, pixels).map(Arc::new)
 }
 
 pub fn bind_keys(cx: &mut App) {
@@ -120,7 +131,8 @@ pub struct MainWindow {
     dragging: bool,
     logs: Entity<LogViewer>,
     downloader: Entity<DownloaderPage>,
-    library: Entity<LibraryPage>,
+    queue: Entity<QueuePage>,
+    completed: Entity<CompletedPage>,
     settings: Entity<SettingsPage>,
     update: Entity<UpdateDialog>,
     chosen: Entity<ChosenDialog>,
@@ -160,7 +172,8 @@ impl MainWindow {
             dragging: false,
             logs: cx.new(LogViewer::new),
             downloader: cx.new(|cx| DownloaderPage::new(window, cx)),
-            library: cx.new(LibraryPage::new),
+            queue: cx.new(QueuePage::new),
+            completed: cx.new(|cx| CompletedPage::new(window, cx)),
             settings: cx.new(|cx| SettingsPage::new(window, cx)),
             update: cx.new(|cx| UpdateDialog::new(window, cx)),
             chosen: cx.new(|cx| ChosenDialog::new(window, cx)),
@@ -211,6 +224,8 @@ impl MainWindow {
         }
     }
 
+    /// For desktops that leave the frame to the app, such as GNOME on Wayland. Everywhere else the
+    /// system draws it.
     fn title_bar(
         &self,
         theme: &UiTheme,
@@ -241,29 +256,26 @@ impl MainWindow {
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.colors.primary)
-                    .window_control_area(WindowControlArea::Drag)
-                    .when(cfg!(target_os = "linux"), |bar| {
-                        bar.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, _| {
-                                this.dragging = event.click_count == 1;
-                                if event.click_count == 2 {
-                                    window.zoom_window();
-                                }
-                            }),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, _| this.dragging = false),
-                        )
-                        .on_mouse_move(cx.listener(|this, _, window, _| {
-                            if std::mem::take(&mut this.dragging) {
-                                window.start_window_move();
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, _| {
+                            this.dragging = event.click_count == 1;
+                            if event.click_count == 2 {
+                                window.zoom_window();
                             }
-                        }))
-                        .on_mouse_down(MouseButton::Right, |event, window, _| {
-                            window.show_window_menu(event.position)
-                        })
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.dragging = false),
+                    )
+                    .on_mouse_move(cx.listener(|this, _, window, _| {
+                        if std::mem::take(&mut this.dragging) {
+                            window.start_window_move();
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Right, |event, window, _| {
+                        window.show_window_menu(event.position)
                     })
                     .child(APP_NAME),
             )
@@ -271,7 +283,6 @@ impl MainWindow {
                 "titlebar-minimize",
                 "Minimize",
                 "icons/minimize.svg",
-                WindowControlArea::Min,
                 theme.colors.muted,
                 theme,
                 |window, _| window.minimize_window(),
@@ -280,7 +291,6 @@ impl MainWindow {
                 "titlebar-maximize",
                 zoom_label,
                 zoom_icon,
-                WindowControlArea::Max,
                 theme.colors.muted,
                 theme,
                 |window, _| window.zoom_window(),
@@ -289,7 +299,6 @@ impl MainWindow {
                 "titlebar-close",
                 "Close",
                 "icons/close.svg",
-                WindowControlArea::Close,
                 theme.colors.destructive,
                 theme,
                 |window, cx| {
@@ -299,13 +308,15 @@ impl MainWindow {
             ))
     }
 
-    fn page(&self, page: Page) -> Div {
+    fn page(&self, page: Page) -> impl IntoElement {
         let content = div().relative().flex_1().min_h_0().w_full();
-        match page {
+        let content = match page {
             Page::Settings => content.child(self.settings.clone()),
             Page::Downloader => content.child(self.downloader.clone()),
-            Page::Library => content.child(self.library.clone()),
-        }
+            Page::Queue => content.child(self.queue.clone()),
+            Page::Library => content.child(self.completed.clone()),
+        };
+        content.id("page").test_support()
     }
 
     fn sidebar_over_page(&self, theme: &UiTheme, cx: &mut Context<Self>) -> Div {
@@ -335,7 +346,6 @@ fn control(
     id: &'static str,
     label: &'static str,
     icon: &'static str,
-    area: WindowControlArea,
     hover: Rgba,
     theme: &UiTheme,
     action: impl Fn(&mut Window, &mut App) + 'static,
@@ -349,11 +359,7 @@ fn control(
         .px_4()
         .items_center()
         .hover(move |style| style.bg(hover))
-        // Windows presses these itself, which also gives it the snap layouts menu.
-        .window_control_area(area)
-        .when(!cfg!(windows), |button| {
-            button.on_click(move |_, window, cx| action(window, cx))
-        })
+        .on_click(move |_, window, cx| action(window, cx))
         .child(
             svg()
                 .path(icon)
@@ -449,9 +455,7 @@ impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = UiTheme::read(cx).clone();
         let decorations = window.window_decorations();
-        // Some Linux window managers insist on drawing the frame; a second title bar would be silly.
-        let own_title_bar = OWN_TITLE_BAR
-            && (!cfg!(target_os = "linux") || matches!(decorations, Decorations::Client { .. }));
+        let own_title_bar = matches!(decorations, Decorations::Client { .. });
         let page = *self.app.page.read(cx);
         let narrow = is_narrow(window);
         let toggle = cx.listener(|this, _: &(), window, cx| this.toggle_sidebar(window, cx));
@@ -538,6 +542,17 @@ mod tests {
         assert!(!reopen(cx));
         cx.executor().advance_clock(RECENT);
         assert!(reopen(cx));
+    }
+
+    #[gpui_kit::test]
+    fn the_system_draws_the_frame(cx: &mut TestAppContext) {
+        let (_, _, cx) = open_window(cx);
+        let options = cx.update(|_, cx| options(None, cx));
+        assert_eq!(options.window_decorations, Some(WindowDecorations::Server));
+        assert!(!options.titlebar.unwrap().appears_transparent);
+        // KWin shows no icon if this isn't the exact name of the installed `NeoDLP.desktop`.
+        assert_eq!(options.app_id.as_deref(), Some("NeoDLP"));
+        assert_eq!(options.icon.is_some(), cfg!(target_os = "linux"));
     }
 
     #[test]

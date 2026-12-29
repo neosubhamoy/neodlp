@@ -2,7 +2,10 @@
 
 use super::events::Download;
 use super::format;
+use crate::downloader::args::PRECISE;
+use crate::downloader::video::is_extracted;
 use crate::downloader::repo::DownloadState;
+use serde::{Deserialize, Serialize};
 
 const UNKNOWN: &str = "unknown";
 const ONGOING: [&str; 3] = ["starting", "downloading", "queued"];
@@ -33,6 +36,47 @@ impl Kind {
             _ => Self::Unknown,
         }
     }
+}
+
+/// Which of the completed downloads are shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    Video,
+    Audio,
+}
+
+impl Filter {
+    /// A playlist counts as what its files are.
+    pub fn keeps(self, download: &DownloadState) -> bool {
+        match self {
+            Self::All => true,
+            Self::Video => Kind::of_file(download) == Kind::Video,
+            Self::Audio => Kind::of_file(download) == Kind::Audio,
+        }
+    }
+}
+
+/// Whether every word of `query` is in the title, the playlist, the channel or the website.
+pub fn matches(download: &DownloadState, query: &str) -> bool {
+    let playlist = [&download.playlist_title, &download.playlist_channel, &download.channel];
+    let mut text = format!("{}\n{}", download.title, download.host);
+    for part in playlist.into_iter().flatten() {
+        text.push('\n');
+        text.push_str(part);
+    }
+    let text = text.to_lowercase();
+    query.to_lowercase().split_whitespace().all(|word| text.contains(word))
+}
+
+/// How the completed downloads are shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    #[default]
+    List,
+    Cards,
 }
 
 /// How far a download is.
@@ -135,6 +179,18 @@ pub fn bitrate(download: &DownloadState) -> String {
     if total > 0.0 { format::bitrate(total) } else { UNKNOWN.into() }
 }
 
+/// What is known about a finished download, in short.
+pub fn facts(download: &DownloadState) -> Vec<String> {
+    let [channel, _] = origin(download);
+    // A playlist's label has the number of videos already.
+    let length = (!is_several(download)).then(|| length(download));
+    [Some(channel.into()), file_label(download), length, Some(file_size(download))]
+        .into_iter()
+        .flatten()
+        .filter(|fact| fact != UNKNOWN)
+        .collect()
+}
+
 /// The properties of a finished download.
 pub fn badges(download: &DownloadState) -> Vec<Badge> {
     let row = &download.record;
@@ -166,8 +222,12 @@ pub fn badges(download: &DownloadState) -> Vec<Badge> {
         };
         badges.push(badge(BadgeKind::Trimmed, "TRIMMED".into(), details));
     }
-    if !several {
-        let codecs = [&row.vcodec, &row.acodec].into_iter().filter_map(known);
+    // The recorded codecs are those of the original.
+    let encoded_again = known(&row.trim_stamps).is_some_and(|stamps| stamps.ends_with(PRECISE));
+    if !several && !encoded_again {
+        // The picture's codec is only recorded, it isn't in the file.
+        let video = Some(&row.vcodec).filter(|_| !is_extracted(row));
+        let codecs = video.into_iter().chain([&row.acodec]).filter_map(known);
         badges.extend(codecs.map(|codec| plain(&format::codec(codec))));
     }
     if row.format_id.split('+').count() > 2 {
@@ -275,6 +335,17 @@ mod tests {
         video
     }
 
+    #[test]
+    fn extracted_audio_has_no_video_codec() {
+        let mut audio = video();
+        audio.record.filetype = Some("audio".into());
+        audio.record.ext = Some("opus".into());
+        audio.record.resolution = Some("audio only".into());
+        assert_eq!(file_label(&audio).as_deref(), Some("OPUS (audio only)"));
+        let texts: Vec<_> = badges(&audio).into_iter().map(|badge| badge.text).collect();
+        assert_eq!(texts, ["OPUS"]);
+    }
+
     fn playlist(indices: &str) -> DownloadState {
         let mut playlist = video();
         playlist.record.playlist_id = Some("p".into());
@@ -283,6 +354,19 @@ mod tests {
         playlist.playlist_channel = Some("Its channel".into());
         playlist.playlist_n_entries = Some(24);
         playlist
+    }
+
+    #[test]
+    fn a_search_looks_at_names_and_ignores_case() {
+        for query in ["", "  ", "VIDEO", "channel vid", "youtube", "a  channel"] {
+            assert!(matches(&video(), query), "{query}");
+        }
+        for query in ["playlist", "video movie", "mp4"] {
+            assert!(!matches(&video(), query), "{query}");
+        }
+        assert!(matches(&playlist("1,2"), "a playlist its"));
+        let german = DownloadState { title: "ÄRGER".into(), ..video() };
+        assert!(matches(&german, "ärger"));
     }
 
     fn running(status: &str) -> Download {
@@ -321,6 +405,13 @@ mod tests {
 
         let one = playlist("7");
         assert_eq!((Kind::of(&one), title(&one)), (Kind::Video, "A video"));
+    }
+
+    #[test]
+    fn the_facts_leave_out_what_is_unknown() {
+        assert_eq!(facts(&video()), ["A channel", "MP4 (1920x1080)", "00:42", "1.50 MB"]);
+        assert_eq!(facts(&playlist("1,2,5")), ["Its channel", "Playlist (3)", "1.50 MB"]);
+        assert!(facts(&DownloadState::default()).is_empty());
     }
 
     #[test]
@@ -368,6 +459,10 @@ mod tests {
                 "SPONSORBLOCK REMOVED (default)"
             ]
         );
+        // Precise cuts encode the video again, usually with other codecs.
+        all.record.trim_stamps = Some("10,95.5,precise".into());
+        assert_eq!(texts(&all)[1..3], ["TRIMMED", "MULTIAUDIO"]);
+        assert_eq!(badges(&all)[1].details.as_deref(), Some("TRIMMED (00:10 - 01:35.5)"));
         // The codecs of several files may differ.
         all.record.playlist_indices = Some("7,8".into());
         assert_eq!(texts(&all), ["TRIMMED", "MULTIAUDIO", "ESUB", "SPBLOCK(M)", "SPBLOCK(R)"]);
@@ -422,6 +517,17 @@ mod tests {
             status(&download, false),
             ["Processing", "Frame: 11456", "FPS: 49", "ETA: 01:15"]
         );
+    }
+
+    #[test]
+    fn a_filter_goes_by_the_type_of_the_files() {
+        let mut audio = playlist("1,2");
+        audio.record.filetype = Some("audio".into());
+        let downloads = [video(), audio, DownloadState::default()];
+        let kept = |filter: Filter| downloads.each_ref().map(|download| filter.keeps(download));
+        assert_eq!(kept(Filter::All), [true, true, true]);
+        assert_eq!(kept(Filter::Video), [true, false, false]);
+        assert_eq!(kept(Filter::Audio), [false, true, false]);
     }
 
     #[test]

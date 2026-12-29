@@ -215,7 +215,7 @@ impl RenderOnce for Tabs {
                     .flex()
                     .items_center()
                     .gap(theme.space(1.5))
-                    .child(item.label)
+                    .when(!item.label.is_empty(), |tab| tab.child(item.label))
                     .children(item.trailing)
                     .selected(active)
                     .disabled(item.disabled)

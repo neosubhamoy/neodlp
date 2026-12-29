@@ -19,7 +19,7 @@ use super::state::{
     exit_outcome, is_last_item, nonzero_f64, nonzero_i64, slots_available, ExitOutcome, Intent, Status,
     Throttle,
 };
-use super::video::{effective_ext, generate_video_id, resume_from_state, VideoMeta};
+use super::video::{effective_ext, extracted_ext, generate_video_id, is_extracted, resume_from_state, VideoMeta};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -166,6 +166,18 @@ fn db_err(e: sqlx::Error) -> String {
 
 fn non_empty(s: &Option<String>) -> Option<String> {
     s.clone().filter(|s| !s.is_empty())
+}
+
+/// Until now the size was that of the video, of which only the sound is left.
+async fn save_extracted_size<R: Runner, E: Events>(inner: &Inner<R, E>, id: &str, path: &str) {
+    let row = inner.repo.fetch_by_id(id).await.ok().flatten();
+    if !row.is_some_and(|row| is_extracted(&row.record)) {
+        return;
+    }
+    let Ok(file) = tokio::fs::metadata(path).await else { return };
+    if let Err(e) = inner.repo.update_file_size(id, file.len() as i64).await {
+        log::warn!("Could not save the file size of {id}: {e}");
+    }
 }
 
 fn progress_event(id: &str, row: &ProgressRow) -> ProgressEvent {
@@ -758,6 +770,24 @@ impl<R: Runner, E: Events> Manager<R, E> {
             record.dynamic_range = meta.dynamic_range.clone();
             record.filesize = filesize.or(meta.filesize_approx);
             record.filetype = Some(file_type.as_str().into());
+            if plan.extract_audio {
+                // The video codec stays: `is_extracted` needs it.
+                record.vcodec = record.vcodec.or(Some("unknown".into()));
+                record.ext = effective_ext(
+                    extracted_ext(meta.acodec.as_deref()),
+                    file_type,
+                    &settings,
+                    &p.download_config,
+                    resume.as_ref(),
+                );
+                record.resolution = Some("audio only".into());
+                record.dynamic_range = None;
+                record.vbr = None;
+                // What the files come to isn't known, only what is loaded for them.
+                if indices.as_deref().is_some_and(|indices| indices.contains(',')) {
+                    record.filesize = None;
+                }
+            }
             record.output_format = plan.output_format.clone();
             record.embed_metadata = plan.embed_metadata as i64;
             record.embed_thumbnail = plan.embed_thumbnail as i64;
@@ -1001,6 +1031,9 @@ async fn supervise<R: Runner, E: Events>(inner: Arc<Inner<R, E>>, ctx: Supervise
                 let ext = path.rsplit('.').next().unwrap_or_default().to_string();
                 if let Err(e) = inner.repo.update_file_path(&ctx.id, &path, &ext).await {
                     log::warn!("Could not save the file path of {}: {e}", ctx.id);
+                }
+                if !ctx.is_playlist {
+                    save_extracted_size(&inner, &ctx.id, &path).await;
                 }
                 completed = !ctx.is_playlist || is_last_item(item.as_deref());
                 inner.emit_state(&ctx.id).await;
@@ -1633,6 +1666,43 @@ mod tests {
         // the queued download takes the freed slot
         wait_spawn(&h, "https://x/b", 1).await;
         wait_status(&h, &b, "starting").await;
+    }
+
+    #[tokio::test]
+    async fn extracting_audio_survives_the_queue_and_a_pause() {
+        let h = harness(1).await;
+        h.runner.add_metadata("https://x/a", video_json("a1", "a"));
+        h.runner.add_metadata("https://x/b", video_json("b1", "b"));
+        h.manager.start_download(params("https://x/a")).await.unwrap();
+        let mut extract = params("https://x/b");
+        extract.download_config.extract_audio = true;
+        let b = h.manager.start_download(extract).await.unwrap();
+        assert_eq!(row(&h, &b).await.record.download_status, "queued");
+        let extracts = |n: usize| h.runner.download_spawns("https://x/b")[n].1.iter().any(|a| a == "--extract-audio");
+
+        let pa = wait_spawn(&h, "https://x/a", 1).await;
+        h.runner.finish(pa, true);
+        let pb = wait_spawn(&h, "https://x/b", 1).await;
+        assert!(extracts(0));
+        let r = row(&h, &b).await.record;
+        assert_eq!((r.filetype.as_deref(), r.ext.as_deref()), (Some("audio"), Some("m4a")));
+        assert_eq!((r.resolution.as_deref(), r.vbr), (Some("audio only"), None));
+
+        h.runner.say(pb, PROGRESS);
+        wait_status(&h, &b, "downloading").await;
+        h.manager.pause_download(&b).await.unwrap();
+        wait_status(&h, &b, "paused").await;
+        h.manager.resume_download(&b).await.unwrap();
+        let pb = wait_spawn(&h, "https://x/b", 2).await;
+        assert!(extracts(1));
+
+        let file = std::env::temp_dir().join(format!("neodlp-extracted-{}.m4a", std::process::id()));
+        std::fs::write(&file, [0; 321]).unwrap();
+        h.runner.say(pb, &format!("Finalpath: {}", file.display()));
+        h.runner.finish(pb, true);
+        wait_status(&h, &b, "completed").await;
+        assert_eq!(row(&h, &b).await.record.filesize, Some(321), "not that of the video");
+        let _ = std::fs::remove_file(file);
     }
 
     #[tokio::test]

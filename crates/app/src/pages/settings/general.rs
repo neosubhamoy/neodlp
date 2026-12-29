@@ -125,6 +125,20 @@ fn general(preview_format: &Entity<SelectState>, cx: &App) -> Div {
                     .w(UiTheme::read(cx).space(57.5)),
             ),
             section(
+                "Open Queue on Start",
+                "Go to the queue page when you start a download, if disabled you stay on the page \
+                 where you started it",
+                cx,
+            )
+            .child(switch(
+                "open-queue-on-start",
+                "Open Queue on Start",
+                values.open_queue_on_start,
+                false,
+                |s, on| s.open_queue_on_start = on,
+                cx,
+            )),
+            section(
                 "Quit on Close",
                 "Wheather to quit the app when the main window is closed, if disabled the app will \
                  keep running in the background and you can open the main window again from the \

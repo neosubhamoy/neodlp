@@ -67,6 +67,7 @@ fn general(cx: &mut TestAppContext) {
             "strict-downloadablity-check",
             "strict_downloadablity_check=true",
         ),
+        ("open-queue-on-start", "open_queue_on_start=false"),
         ("quit-on-close", "quit_on_close=true"),
         ("aria2", "use_aria2=true"),
         // The middle of the sliders.
@@ -724,7 +725,10 @@ fn the_extension_server_is_started_and_stopped(cx: &mut TestAppContext) {
     // The status can arrive before the answer.
     report(server(false), cx);
     assert!(is_disabled("use-extension-server", cx));
-    cx.update(|window, _| window.find_by_label("Extension: Stopping"));
+    assert_eq!(
+        label("extension-server-status", cx),
+        "NeoDLP Extension Server is Stopping"
+    );
     release.send(()).unwrap();
     settle(cx);
 
@@ -826,7 +830,7 @@ fn copied(id: &'static str, cx: &mut VisualTestContext) -> String {
 }
 
 #[gpui_kit::test]
-fn the_bar_shows_and_the_tabs_switch_every_integration(cx: &mut TestAppContext) {
+fn the_bar_counts_and_the_tabs_switch_the_integrations(cx: &mut TestAppContext) {
     let (app, backend, cx) = open_settings(Settings::default(), AppTab::General, cx);
     open_integration(Server::Mcp, cx);
     assert!(
@@ -836,8 +840,7 @@ fn the_bar_shows_and_the_tabs_switch_every_integration(cx: &mut TestAppContext) 
     open_integration(Server::Api, cx);
     assert!(is_disabled("use-api-server", cx));
     report_integrations(&app, false, cx);
-    assert_eq!(label("extension-server-state", cx), "Extension: Starting");
-    assert_eq!(label("api-server-state", cx), "API: Not Running");
+    assert_eq!(label("active-integrations", cx), "No active integrations");
     assert_eq!(
         label("api-server-status", cx),
         "NeoDLP API Server is Not Running"
@@ -845,7 +848,7 @@ fn the_bar_shows_and_the_tabs_switch_every_integration(cx: &mut TestAppContext) 
     click("use-api-server", cx);
     assert_eq!(backend.calls().last().unwrap(), "start_integration Api");
     report_integrations(&app, true, cx);
-    assert_eq!(label("mcp-server-state", cx), "MCP: Running");
+    assert_eq!(label("active-integrations", cx), "2 active integrations");
     *backend.answer.borrow_mut() = Err("no".into());
     open_integration(Server::Mcp, cx);
     assert_eq!(

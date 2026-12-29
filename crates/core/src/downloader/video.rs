@@ -2,7 +2,7 @@
 //! live in `startDownload` (`src/hooks/use-downloader.ts`).
 
 use super::model::{DownloadConfig, FileType, ResumeState};
-use super::repo::DownloadState;
+use super::repo::{DownloadRecord, DownloadState};
 use super::settings::DownloadSettings;
 use serde_json::Value;
 
@@ -110,17 +110,41 @@ impl VideoMeta {
     }
 }
 
-/// The container yt-dlp merges into.
+/// The container yt-dlp merges into, by the rules of its `get_compatible_ext`: the codecs decide
+/// first, then the extensions.
 fn merged_ext(parts: &[&Value]) -> Option<String> {
+    const MP4_CODECS: &[&str] = &["av1", "hevc", "avc1", "mp4a", "ac-4", "h264", "aacl", "ec-3"];
+    const WEBM_CODECS: &[&str] = &["av1", "vp9", "vp8", "opus", "vrbs", "vp9x", "vp8x"];
     let exts: Vec<String> = parts.iter().filter_map(|part| text(part, "ext")).collect();
-    let all = |known: &[&str]| exts.iter().all(|ext| known.contains(&ext.as_str()));
-    match exts.as_slice() {
-        [] => None,
-        [one] => Some(one.clone()),
-        _ if all(&["mp4", "m4a", "m4p", "m4b", "m4r", "m4v", "ismv", "isma", "mov"]) => Some("mp4".into()),
-        _ if all(&["webm", "weba"]) => Some("webm".into()),
-        _ => Some("mkv".into()),
+    if let [] | [_] = exts.as_slice() {
+        return exts.into_iter().next();
     }
+    // "av01.0.08M.08" is "av1".
+    let codecs = |key| -> Vec<String> {
+        let names = parts.iter().filter_map(|part| text(part, key)).filter(|name| name != "none");
+        names.map(|name| name.split('.').next().unwrap_or_default().replace('0', "").to_lowercase()).collect()
+    };
+    let (video, audio) = (codecs("vcodec"), codecs("acodec"));
+    if video.len() > 1 || audio.len() > 1 {
+        return Some("mkv".into());
+    }
+    let coded = |known: &[&str]| {
+        let mut both = video.iter().chain(&audio);
+        !video.is_empty() && !audio.is_empty() && both.all(|codec| known.contains(&codec.as_str()))
+    };
+    let named = |known: &[&str]| exts.iter().all(|ext| known.contains(&ext.as_str()));
+    let ext = if coded(MP4_CODECS) {
+        "mp4"
+    } else if coded(WEBM_CODECS) {
+        "webm"
+    } else if named(&["mp4", "m4a", "m4p", "m4b", "m4r", "m4v", "ismv", "isma", "mov"]) {
+        "mp4"
+    } else if named(&["webm", "weba"]) {
+        "webm"
+    } else {
+        "mkv"
+    };
+    Some(ext.into())
 }
 
 /// A non-empty string field (the old code treated "" like null).
@@ -145,6 +169,27 @@ pub fn generate_video_id(id: &str, host: &str) -> String {
     let mut parts: Vec<&str> = host.trim().split('.').collect();
     parts.pop();
     format!("{}_{id}", parts.join("_"))
+}
+
+/// The type of file that yt-dlp makes of a video's sound if it isn't told which. Codecs without a
+/// file type of their own become MP3.
+pub fn extracted_ext(acodec: Option<&str>) -> Option<&'static str> {
+    let codec = acodec?.split('.').next()?.to_lowercase();
+    Some(match codec.as_str() {
+        "" | "none" | "unknown" => return None,
+        "mp4a" | "aac" | "alac" => "m4a",
+        "opus" => "opus",
+        "vorbis" => "ogg",
+        "flac" => "flac",
+        _ => "mp3",
+    })
+}
+
+/// Whether only the sound of a video was kept: the row then has the type of what became of it and
+/// the codecs of what it was.
+pub fn is_extracted(record: &DownloadRecord) -> bool {
+    let has_picture = FileType::from_codecs(record.vcodec.as_deref(), None) == FileType::Video;
+    record.filetype.as_deref() == Some(FileType::Audio.as_str()) && has_picture
 }
 
 /// The extension the UI shows until the real file name is known (`videoMetadata.ext` overrides).
@@ -196,6 +241,7 @@ pub fn resume_from_state(state: &DownloadState) -> ResumeState {
         use_aria2: r.use_aria2 != 0,
         trim_stamps: r.trim_stamps.clone(),
         always_reencode_video: r.always_reencode_video.map(|v| v != 0),
+        extract_audio: is_extracted(r),
     }
 }
 
@@ -264,6 +310,53 @@ mod tests {
         assert_eq!(m.thumbnail, None);
         assert_eq!(m.resolution, None);
         assert_eq!(m.title, "Untitled");
+    }
+
+    #[test]
+    fn extracted_audio_is_recognised_and_named_after_its_codec() {
+        for (codec, ext) in [
+            (Some("mp4a.40.2"), Some("m4a")), (Some("aac"), Some("m4a")), (Some("opus"), Some("opus")),
+            (Some("vorbis"), Some("ogg")), (Some("mp3"), Some("mp3")), (Some("ac-3"), Some("mp3")),
+            (Some("none"), None), (None, None),
+        ] {
+            assert_eq!(extracted_ext(codec), ext, "{codec:?}");
+        }
+        let row = |filetype: &str, vcodec: Option<&str>| DownloadState {
+            record: DownloadRecord {
+                filetype: Some(filetype.into()),
+                vcodec: vcodec.map(Into::into),
+                acodec: Some("opus".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let resumes = |state: DownloadState| resume_from_state(&state).extract_audio;
+        assert!(resumes(row("audio", Some("avc1"))) && resumes(row("audio", Some("unknown"))));
+        assert!(!resumes(row("audio", Some("none"))) && !resumes(row("audio", None)));
+        assert!(!resumes(row("video+audio", Some("avc1"))));
+    }
+
+    /// As in yt-dlp's `get_compatible_ext`: what fits together depends on the codecs first.
+    #[test]
+    fn the_merged_container_is_the_one_ytdlp_picks() {
+        let video = |ext: &str, codec: &str| json!({"ext": ext, "vcodec": codec, "acodec": "none"});
+        let audio = |ext: &str, codec: &str| json!({"ext": ext, "vcodec": "none", "acodec": codec});
+        let (opus, aac) = (audio("webm", "opus"), audio("m4a", "mp4a.40.2"));
+        let av1 = video("mp4", "av01.0.08M.08");
+        for (parts, ext) in [
+            (vec![&av1, &opus], "webm"),
+            (vec![&av1, &aac], "mp4"),
+            (vec![&video("webm", "vp09.00.51.08"), &opus], "webm"),
+            (vec![&video("webm", "vp9"), &aac], "mkv"),
+            (vec![&video("mp4", "avc1.640028"), &aac], "mp4"),
+            (vec![&video("mp4", "avc1.640028"), &opus], "mkv"),
+            (vec![&video("mp4", "unknown"), &aac], "mp4"),
+            (vec![&av1, &opus, &opus], "mkv"),
+            (vec![&av1], "mp4"),
+        ] {
+            assert_eq!(merged_ext(&parts).as_deref(), Some(ext), "{parts:?}");
+        }
+        assert_eq!(merged_ext(&[]), None);
     }
 
     #[test]
@@ -386,7 +479,6 @@ mod tests {
 
     #[test]
     fn resume_state_mirrors_the_stored_row() {
-        use super::super::repo::DownloadRecord;
         let state = DownloadState {
             record: DownloadRecord {
                 download_id: "d1".into(),

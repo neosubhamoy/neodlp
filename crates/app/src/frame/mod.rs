@@ -25,6 +25,7 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Page::Downloader => "Downloader",
+            Page::Queue => "Queue",
             Page::Library => "Library",
             Page::Settings => "Settings",
         }
@@ -33,6 +34,7 @@ impl Page {
     fn icon(self) -> LucideIcon {
         match self {
             Page::Downloader => LucideIcon::Download,
+            Page::Queue => LucideIcon::Hourglass,
             Page::Library => LucideIcon::SquarePlay,
             Page::Settings => LucideIcon::Settings,
         }
@@ -41,6 +43,7 @@ impl Page {
     fn id(self) -> &'static str {
         match self {
             Page::Downloader => "nav-downloader",
+            Page::Queue => "nav-queue",
             Page::Library => "nav-library",
             Page::Settings => "nav-settings",
         }

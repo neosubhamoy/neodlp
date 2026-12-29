@@ -1,25 +1,145 @@
-//! The downloads that run, wait, were paused or failed.
+//! The page with the downloads that run, wait, were paused or failed.
 
 use super::card::{card, part};
-use super::state::Action;
+use super::state::{Action, Library};
+use super::{new_download, nothing, page};
+use crate::pages::heading;
 use crate::state::AppState;
+use crate::ui::alert_dialog::alert_dialog_with;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
+use crate::ui::dialog::DialogHandle;
 use crate::ui::progress::Progress as ProgressBar;
 use crate::ui::spinner::Spinner;
 use crate::ui::theme::{UiTheme, primitives::text};
+use crate::widgets::question::question;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, TestSupportExt as _, div};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, Subscription, TestSupportExt as _, Window, div,
+};
 use neodlp_core::logic::events::Download;
-use neodlp_core::logic::library::{self, Progress};
+use neodlp_core::logic::library::{self, Progress, is_completed};
+use std::iter;
 
-pub fn incomplete_download(download: &Download, cx: &mut App) -> AnyElement {
+pub struct QueuePage {
+    library: Entity<Library>,
+    stop_dialog: DialogHandle,
+    _subscriptions: [Subscription; 2],
+}
+
+impl QueuePage {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let app = AppState::get(cx);
+        Self {
+            _subscriptions: [
+                cx.observe(&app.library, |_, _, cx| cx.notify()),
+                cx.observe(&app.downloads, |_, _, cx| cx.notify()),
+            ],
+            library: app.library,
+            stop_dialog: DialogHandle::new(false),
+        }
+    }
+
+    /// The downloads, or what is shown if there are none.
+    fn list(&self, cx: &mut Context<Self>) -> Result<Div, AnyElement> {
+        let gap = UiTheme::read(cx).space(2.);
+        let downloads = AppState::get(cx).downloads;
+        let shown: Vec<_> = downloads
+            .read(cx)
+            .iter()
+            .filter(|download| !is_completed(download))
+            .cloned()
+            .collect();
+        if shown.is_empty() {
+            return Err(nothing(
+                LucideIcon::CircleCheck,
+                "No Incomplete Downloads",
+                "You have all caught up! Sit back and relax or just spin up a new download to see \
+                 here :)",
+                new_download(cx),
+                cx,
+            ));
+        }
+        let shown = shown
+            .iter()
+            .map(|download| incomplete_download(download, cx))
+            .collect::<Vec<_>>();
+        Ok(div().w_full().flex().flex_col().gap(gap).children(shown))
+    }
+
+    fn stop_button(&self, cx: &App) -> Button {
+        let ongoing = AppState::get(cx).downloads.read(cx).ongoing();
+        let dialog = self.stop_dialog.clone();
+        Button::new("stop-all")
+            .variant(ButtonVariant::Destructive)
+            .size(ButtonSize::Sm)
+            .disabled(ongoing == 0)
+            .icon(LucideIcon::Square)
+            .label("Stop")
+            .on_click(move |_, window, cx| dialog.open(window, cx))
+    }
+
+    fn stop_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let library = self.library.clone();
+        alert_dialog_with(
+            "stop-dialog",
+            &self.stop_dialog,
+            |_, cx| {
+                question(
+                    "stop",
+                    "Stop all ongoing downloads?",
+                    "Are you sure you want to stop all ongoing downloads? This will pause all \
+                     downloads including the download queue.",
+                    "Stop",
+                    None,
+                    None,
+                    cx,
+                )
+            },
+            window,
+            cx,
+        )
+        .on_ok(move |_, _, cx| {
+            library.update(cx, |library, cx| library.stop_all(cx));
+            true
+        })
+    }
+}
+
+impl Render for QueuePage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (list, nothing) = match self.list(cx) {
+            Ok(list) => (Some(list), None),
+            Err(nothing) => (None, Some(nothing)),
+        };
+        let top = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(heading(
+                "Queue",
+                "Follow and control the downloads that aren't finished yet",
+                cx,
+            ))
+            .child(self.stop_button(cx));
+        page(
+            "queue-page",
+            iter::once(top).chain(list),
+            nothing,
+            window,
+            cx,
+        )
+        .child(self.stop_dialog(window, cx))
+    }
+}
+
+fn incomplete_download(download: &Download, cx: &mut App) -> AnyElement {
     let theme = UiTheme::read(cx);
     let details = div()
         .child(text::sm(div(), theme).child(library::title(download).to_owned()))
         .children(progress(download, cx))
         .child(status(download, cx));
-    card(download, details, buttons(download, cx), cx)
+    card(download, None, details, buttons(download, cx), cx)
 }
 
 fn progress(download: &Download, cx: &App) -> Option<AnyElement> {
@@ -133,28 +253,12 @@ fn buttons(download: &Download, cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use crate::pages::library::state::Tab;
     use crate::state::{AppState, Change};
-    use crate::testing::{FakeBackend, download, open_library, settle};
+    use crate::testing::{FakeBackend, download, open_queue, settle};
     use futures::channel::oneshot;
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{SharedString, TestAppContext, VisualTestContext};
     use neodlp_core::downloader::manager::ProgressEvent;
-    use neodlp_core::downloader::repo::DownloadState;
-    use std::rc::Rc;
-
-    fn open(
-        downloads: Vec<DownloadState>,
-        cx: &mut TestAppContext,
-    ) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
-        let (app, backend, cx) = open_library(downloads, cx);
-        cx.update(|_, cx| {
-            app.library
-                .update(cx, |library, cx| library.select_tab(Tab::Incomplete, cx))
-        });
-        settle(cx);
-        (app, backend, cx)
-    }
 
     fn click(id: impl Into<SharedString>, cx: &mut VisualTestContext) {
         let id = id.into();
@@ -183,7 +287,7 @@ mod tests {
     #[gpui_kit::test]
     fn each_state_has_its_buttons(cx: &mut TestAppContext) {
         let all = ["downloading", "queued", "starting", "paused", "errored"];
-        let (_, backend, cx) = open(all.map(|status| download(status, status)).into(), cx);
+        let (_, backend, cx) = open_queue(all.map(|status| download(status, status)).into(), cx);
         for id in ["pause-queued", "pause-starting", "cancel-starting"] {
             click(id, cx);
         }
@@ -210,7 +314,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn it_does_one_thing_at_a_time(cx: &mut TestAppContext) {
-        let (app, backend, cx) = open(vec![download("a", "downloading")], cx);
+        let (app, backend, cx) = open_queue(vec![download("a", "downloading")], cx);
         let (finish, hold) = oneshot::channel();
         *backend.hold_answer.borrow_mut() = Some(hold);
         click("cancel-a", cx);
@@ -227,7 +331,7 @@ mod tests {
     #[gpui_kit::test]
     fn failures_are_told(cx: &mut TestAppContext) {
         let all = ["downloading", "paused", "errored"];
-        let (app, backend, cx) = open(all.map(|status| download(status, status)).into(), cx);
+        let (app, backend, cx) = open_queue(all.map(|status| download(status, status)).into(), cx);
         *backend.answer.borrow_mut() = Err("busy".into());
         for (button, title) in [
             ("pause-downloading", "Failed to Pause Download"),
@@ -242,7 +346,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn progress_is_live(cx: &mut TestAppContext) {
-        let (app, _, cx) = open(vec![download("a", "downloading")], cx);
+        let (app, _, cx) = open_queue(vec![download("a", "downloading")], cx);
         shows("Downloading", cx);
         assert!(cx.update(|window, _| window.try_find_by_label("Progress").is_none()));
         cx.update(|_, cx| {
@@ -274,8 +378,7 @@ mod tests {
     #[gpui_kit::test]
     fn all_can_be_stopped_the_waiting_ones_first(cx: &mut TestAppContext) {
         let all = ["downloading", "paused", "starting", "queued", "completed"];
-        let (app, backend, cx) = open(all.map(|status| download(status, status)).into(), cx);
-        shows("Incomplete, 3 ongoing", cx);
+        let (app, backend, cx) = open_queue(all.map(|status| download(status, status)).into(), cx);
         click("stop-all", cx);
         click("stop-no", cx);
         assert!(asked(&backend).is_empty());
@@ -299,15 +402,14 @@ mod tests {
 
     #[gpui_kit::test]
     fn there_may_be_nothing_to_stop(cx: &mut TestAppContext) {
-        let (_, _, cx) = open(vec![download("a", "paused")], cx);
-        shows("Incomplete (1)", cx);
+        let (_, _, cx) = open_queue(vec![download("a", "paused")], cx);
         click("stop-all", cx);
         assert!(cx.update(|window, _| window.try_find("stop-yes").is_none()));
     }
 
     #[gpui_kit::test]
     fn nothing_incomplete(cx: &mut TestAppContext) {
-        let (_, _, cx) = open(vec![download("a", "completed")], cx);
+        let (_, _, cx) = open_queue(vec![download("a", "completed")], cx);
         cx.update(|window, _| {
             window.find("new-download");
         });

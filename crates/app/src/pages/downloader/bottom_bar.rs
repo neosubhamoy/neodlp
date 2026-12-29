@@ -186,7 +186,9 @@ impl Render for BottomBar {
 
 #[cfg(test)]
 mod tests {
+    use crate::settings;
     use crate::state::AppState;
+    use crate::state::Page;
     use crate::testing::{FakeBackend, open_found, playlist, settle, video};
     use futures::channel::oneshot;
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -226,12 +228,25 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn starting_leads_to_the_queue_unless_that_is_off(cx: &mut TestAppContext) {
+        let (app, _, cx) = open_found(video(), cx);
+        cx.update(|_, cx| settings::save(|s| s.open_queue_on_start = false, cx));
+        click("start-download", cx);
+        cx.update(|_, cx| assert_eq!(*app.page.read(cx), Page::Downloader));
+        cx.update(|_, cx| settings::save(|s| s.open_queue_on_start = true, cx));
+        click("start-download", cx);
+        cx.update(|_, cx| assert_eq!(*app.page.read(cx), Page::Queue));
+    }
+
+    #[gpui_kit::test]
     fn what_was_selected_is_started(cx: &mut TestAppContext) {
-        let (_, backend, cx) = open_found(video(), cx);
+        let (app, backend, cx) = open_found(video(), cx);
         for id in ["subtitle-en", "subtitle-de", "format-399+251"] {
             click(id, cx);
         }
         click("start-download", cx);
+        cx.update(|_, cx| app.go_to(Page::Downloader, cx));
+        settle(cx);
         for id in ["mode-combine", "format-140", "format-251", "format-137"] {
             click(id, cx);
         }
@@ -327,9 +342,10 @@ mod tests {
         click("start-download", cx);
         assert!(backend.started.borrow().is_empty());
         click("format-137", cx);
+        assert!(opens("open-trimmer", "trimmer-close", cx));
+        click("trimmer-close", cx);
         click("start-download", cx);
         assert_eq!(backend.started.borrow().len(), 1);
-        assert!(opens("open-trimmer", "trimmer-close", cx));
     }
 
     #[gpui_kit::test]

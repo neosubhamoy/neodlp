@@ -82,13 +82,6 @@ fn close(cx: &mut App) -> Option<Chosen> {
     chosen.update(cx, |chosen, cx| chosen.take(cx))
 }
 
-fn go_to(page: Page, cx: &mut App) {
-    AppState::get(cx).page.update(cx, |current, cx| {
-        *current = page;
-        cx.notify();
-    });
-}
-
 /// Returns whether it can be downloaded as it is.
 fn download(cx: &mut App) -> bool {
     let app = AppState::get(cx);
@@ -103,16 +96,19 @@ fn download(cx: &mut App) -> bool {
     params.metadata = Some(chosen.json);
     let answer = app.backend.start_download(params);
     cx.spawn(async move |cx| {
-        if let Err(e) = answer.await {
-            log::error!("Could not start the download: {e}");
-            cx.update(|cx| {
+        let answer = answer.await;
+        cx.update(|cx| {
+            let app = AppState::get(cx);
+            if let Err(e) = answer {
+                log::error!("Could not start the download: {e}");
                 let text = "There was an error initiating the download.";
-                AppState::get(cx).toast(ToastKind::Error, "Failed to Start Download", text, cx);
-            });
-        }
+                app.toast(ToastKind::Error, "Failed to Start Download", text, cx);
+            } else {
+                app.show_queue_after_start(cx);
+            }
+        });
     })
     .detach();
-    go_to(Page::Library, cx);
     true
 }
 
@@ -122,7 +118,7 @@ fn more_options(cx: &mut App) {
     AppState::get(cx).downloader.update(cx, |downloader, cx| {
         downloader.show(chosen.found, chosen.selection, cx)
     });
-    go_to(Page::Downloader, cx);
+    AppState::get(cx).go_to(Page::Downloader, cx);
 }
 
 pub struct ChosenDialog {
@@ -314,7 +310,16 @@ mod tests {
         assert_eq!(started[0].url, "https://www.youtube.com/watch?v=abc");
         assert_eq!(started[0].metadata.as_ref().unwrap()["raw"], true);
         assert!(!backend.calls().iter().any(|call| call.starts_with("fetch")));
-        cx.update(|_, cx| assert_eq!(*app.page.read(cx), Page::Library));
+        cx.update(|_, cx| assert_eq!(*app.page.read(cx), Page::Queue));
+    }
+
+    #[gpui_kit::test]
+    fn the_page_stays_if_the_queue_is_not_wanted(cx: &mut TestAppContext) {
+        let (app, backend, cx) = open(BEST, cx);
+        cx.update(|_, cx| crate::settings::save(|s| s.open_queue_on_start = false, cx));
+        click("chosen-download", cx);
+        assert_eq!(backend.started.borrow().len(), 1);
+        cx.update(|_, cx| assert_eq!(*app.page.read(cx), Page::Downloader));
     }
 
     #[gpui_kit::test]
@@ -328,6 +333,23 @@ mod tests {
         settle(cx);
         assert!(!is_shown(cx));
         assert!(backend.started.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn it_opens_whatever_is_in_the_url_field(cx: &mut TestAppContext) {
+        let (_, app, backend, cx) = open_window_with(FakeBackend::new(Loaded::default()), cx);
+        for url in ["nonsense", ""] {
+            app.downloader
+                .update(cx, |downloader, cx| downloader.set_url(url, cx));
+            settle(cx);
+            cx.update(|window, _| {
+                window.find("url-error");
+            });
+            choose(&app, "137", cx);
+            assert!(is_shown(cx), "{url:?}");
+            click("chosen-cancel", cx);
+        }
+        assert!(!backend.calls().iter().any(|call| call.starts_with("fetch")));
     }
 
     #[gpui_kit::test]

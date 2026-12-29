@@ -16,6 +16,7 @@ use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
 use neodlp_core::integrations::Integration;
 use neodlp_core::kv::KvPairs;
 use neodlp_core::links::Browser;
+use neodlp_core::logic::library::View;
 use neodlp_core::logic::media::Media;
 use neodlp_core::preview::player::{Feed, Player, PreviewError};
 use neodlp_core::settings::Settings;
@@ -236,11 +237,15 @@ impl Backend for FakeBackend {
             .map(|l| l.kv.clone())
             .unwrap_or_default();
         change(&mut kv);
-        self.called(format!(
-            "update_kv checked={} registered={:?}",
-            kv.ytdlp_update_last_check.is_some(),
-            kv.linux_registered_version
-        ));
+        if kv.completed_view == View::default() {
+            self.called(format!(
+                "update_kv checked={} registered={:?}",
+                kv.ytdlp_update_last_check.is_some(),
+                kv.linux_registered_version
+            ));
+        } else {
+            self.called(format!("update_kv view={:?}", kv.completed_view));
+        }
         ready(Ok(kv)).boxed()
     }
 
@@ -591,8 +596,24 @@ pub fn open_found(
     (app, backend, cx)
 }
 
-/// The library with these downloads, in a window high enough to see them.
-pub fn open_library(
+/// The page with the unfinished ones of these downloads, in a window high enough to see them.
+pub fn open_queue(
+    downloads: Vec<DownloadState>,
+    cx: &mut TestAppContext,
+) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
+    open_library(Page::Queue, downloads, cx)
+}
+
+/// The same with the finished ones.
+pub fn open_completed(
+    downloads: Vec<DownloadState>,
+    cx: &mut TestAppContext,
+) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
+    open_library(Page::Library, downloads, cx)
+}
+
+fn open_library(
+    page_to_open: Page,
     downloads: Vec<DownloadState>,
     cx: &mut TestAppContext,
 ) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
@@ -604,7 +625,7 @@ pub fn open_library(
             cx.notify();
         });
         app.page.update(cx, |page, cx| {
-            *page = Page::Library;
+            *page = page_to_open;
             cx.notify();
         });
     });

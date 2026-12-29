@@ -4,6 +4,19 @@
 use super::model::{DownloadConfig, FileType, ResumeState};
 use super::settings::DownloadSettings;
 
+/// Follows the times in `trim_stamps` when the cuts are precise. It isn't a column of its own, so
+/// that 0.4.6 can still open the database; it ignores the third part.
+pub const PRECISE: &str = "precise";
+/// FFmpeg encodes VP9, which it uses for WEBM, three times as fast with these options and hardly
+/// worse. The encoders of other formats ignore them.
+/// The size of a picture that isn't kept has no place in the file name. yt-dlp says this of audio.
+const EXTRACT_AUDIO: &[&str] = &["--extract-audio", "--parse-metadata", "video:audio only:%(resolution)s"];
+const PRECISE_CUTS: &[&str] = &[
+    "--force-keyframes-at-cuts",
+    "--downloader-args",
+    "ffmpeg_o:-row-mt 1 -cpu-used 4",
+];
+
 #[derive(Debug, Clone, Default)]
 pub struct ArgsContext {
     /// The folder with FFmpeg and Deno, where yt-dlp doesn't find them by itself (macOS).
@@ -53,6 +66,7 @@ pub struct DownloadPlan {
     pub custom_command: Option<String>,
     /// Re-encode (`--recode-video`) instead of remux/merge; kept on resume.
     pub always_reencode_video: bool,
+    pub extract_audio: bool,
 }
 
 const PROGRESS_TEMPLATE: &str = "status:%(progress.status)s,progress:%(progress._percent_str)s,speed:%(progress.speed)f,downloaded:%(progress.downloaded_bytes)d,total:%(progress.total_bytes)d,eta:%(progress.eta)d";
@@ -293,12 +307,15 @@ pub fn build_download_args(
     let is_multiple = indices.is_some_and(|i| i.contains(','));
     let multi_audio = req.selected_format.split('+').count() > 2;
 
-    let file_type = if multi_audio {
+    let extract = cfg.extract_audio || resume.is_some_and(|r| r.extract_audio);
+    let file_type = if extract {
+        FileType::Audio
+    } else if multi_audio {
         FileType::VideoAudio
     } else {
         FileType::from_codecs(req.vcodec.as_deref(), req.acodec.as_deref())
     };
-    let mut plan = DownloadPlan { file_type: Some(file_type), ..Default::default() };
+    let mut plan = DownloadPlan { file_type: Some(file_type), extract_audio: extract, ..Default::default() };
 
     let mut a = vec![req.url.clone()];
     push(&mut a, ENCODING_ARGS);
@@ -357,6 +374,9 @@ pub fn build_download_args(
     if !is_playlist || req.selected_format != "best" {
         push_format(&mut a, &req.selected_format);
     }
+    if extract {
+        push(&mut a, EXTRACT_AUDIO);
+    }
     push_verbosity(&mut a, s);
     if let Some(subtitles) = opt(&req.selected_subtitles) {
         push_subtitles(&mut a, subtitles);
@@ -411,7 +431,10 @@ pub fn build_download_args(
             }
             FileType::Audio if s.audio_format != "auto" || format.is_some() => {
                 let audio = format.unwrap_or(&s.audio_format);
-                push(&mut a, &["--extract-audio", "--audio-format", audio, "--audio-quality", "0"]);
+                if !extract {
+                    a.push("--extract-audio".into());
+                }
+                push(&mut a, &["--audio-format", audio, "--audio-quality", "0"]);
             }
             FileType::Unknown => match format {
                 Some(f) if ["mkv", "mp4", "webm"].contains(&f) => {
@@ -466,11 +489,19 @@ pub fn build_download_args(
         let mut parts = trim.split(',');
         let (start, end) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
         push(&mut a, &["--download-sections", &format!("*{start}-{end}")]);
+        if parts.next() == Some(PRECISE) {
+            push(&mut a, PRECISE_CUTS);
+        }
         plan.trim_stamps = Some(trim.to_string());
     } else if let (Some(stamps), Some(duration)) = (cfg.trim_stamps.as_ref(), duration) {
         if stamps.len() >= 2 && !(stamps[0] == 0.0 && stamps[1] == duration.floor()) {
             push(&mut a, &["--download-sections", &format!("*{}-{}", stamps[0], stamps[1])]);
-            plan.trim_stamps = Some(format!("{},{}", stamps[0], stamps[1]));
+            let mut trim = format!("{},{}", stamps[0], stamps[1]);
+            if cfg.precise_cuts {
+                push(&mut a, PRECISE_CUTS);
+                trim.push_str(&format!(",{PRECISE}"));
+            }
+            plan.trim_stamps = Some(trim);
         }
     }
 
@@ -1227,6 +1258,60 @@ mod tests {
         let plan = build_download_args(&plain(), &r, &ctx());
         assert!(has(&plan.args, &["--download-sections", "*5-9"]));
         assert_eq!(plan.trim_stamps.as_deref(), Some("5,9"));
+    }
+
+    #[test]
+    fn the_sound_of_a_video_is_extracted() {
+        let extract = ["--extract-audio", "--parse-metadata", "video:audio only:%(resolution)s"];
+        let mut r = dl();
+        r.download_config.extract_audio = true;
+        let plan = build_download_args(&plain(), &r, &ctx());
+        assert!(has(&plan.args, &extract), "{:?}", plan.args);
+        assert!(!has_flag(&plan.args, "--audio-format"), "it stays as it is");
+        assert_eq!((plan.file_type, plan.extract_audio), (Some(FileType::Audio), true));
+
+        // The settings are those for audio.
+        let mut s = plain();
+        s.audio_format = "mp3".into();
+        s.video_format = "mkv".into();
+        s.embed_audio_metadata = true;
+        let a = args(&s, &r);
+        assert!(has(&a, &["--audio-format", "mp3", "--audio-quality", "0"]) && has_flag(&a, "--embed-metadata"));
+        assert_eq!(a.iter().filter(|arg| *arg == "--extract-audio").count(), 1);
+        assert!(!has_flag(&a, "--merge-output-format"));
+
+        s.use_custom_commands = true;
+        assert!(has(&args(&s, &r), &extract), "a custom command changes only the rest");
+
+        r.download_config.extract_audio = false;
+        r.resume_state = Some(ResumeState { extract_audio: true, ..Default::default() });
+        assert!(has(&args(&plain(), &r), &extract), "a resumed one goes on like that");
+        assert!(!has_flag(&args(&plain(), &dl()), "--extract-audio"));
+    }
+
+    #[test]
+    fn precise_cuts_are_remembered_with_the_trim() {
+        let flag = "--force-keyframes-at-cuts";
+        let mut r = dl();
+        r.download_config.trim_stamps = Some(vec![10.0, 55.5]);
+        assert!(!has_flag(&args(&plain(), &r), flag));
+        r.download_config.precise_cuts = true;
+        let plan = build_download_args(&plain(), &r, &ctx());
+        assert!(has(&plan.args, &["--download-sections", "*10-55.5", flag]));
+        assert_eq!(plan.trim_stamps.as_deref(), Some("10,55.5,precise"));
+
+        r.download_config = DownloadConfig::default();
+        r.resume_state = Some(ResumeState { trim_stamps: plan.trim_stamps.clone(), ..Default::default() });
+        let resumed = build_download_args(&plain(), &r, &ctx());
+        assert!(has(&resumed.args, &["--download-sections", "*10-55.5", flag]));
+        assert_eq!(resumed.trim_stamps, plan.trim_stamps);
+    }
+
+    #[test]
+    fn a_whole_video_is_never_reencoded_for_precise_cuts() {
+        let mut r = dl();
+        r.download_config.precise_cuts = true;
+        assert!(!has_flag(&args(&plain(), &r), "--force-keyframes-at-cuts"));
     }
 
     // ---------- download: sponsorblock ----------

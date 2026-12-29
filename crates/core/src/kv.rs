@@ -1,5 +1,6 @@
 //! Values the app remembers that aren't settings, and that a settings reset keeps.
 
+use crate::logic::library::View;
 use crate::stored::{Store, Table};
 use crate::tools::ytdlp::Platform;
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,7 @@ pub struct KvPairs {
     pub ytdlp_update_last_check: Option<i64>,
     pub macos_registered_version: Option<String>,
     pub linux_registered_version: Option<String>,
+    pub completed_view: View,
 }
 
 impl KvPairs {
@@ -59,6 +61,14 @@ mod tests {
         assert_eq!(kv.registered_version(Platform::Linux), Some("0.4.5"));
         assert_eq!(kv.registered_version(Platform::MacOs), None);
         assert_eq!(kv.registered_version(Platform::Windows), None);
+    }
+
+    #[tokio::test]
+    async fn completed_downloads_are_a_list_until_the_user_wants_cards() {
+        let store = store(memory_pool().await);
+        assert_eq!(store.load().await.unwrap().completed_view, View::List);
+        store.update(|kv| kv.completed_view = View::Cards).await.unwrap();
+        assert_eq!(store.load().await.unwrap().completed_view, View::Cards);
     }
 
     #[tokio::test]

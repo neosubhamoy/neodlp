@@ -16,6 +16,7 @@ use neodlp_core::logic::media::Format;
 use neodlp_core::logic::selection::{BEST, DownloadMode, Selection, can_choose_subtitle};
 
 const COMBINE: &str = "combine";
+const EXTRACT: &str = "extract";
 
 pub fn options(
     downloader: &Entity<Downloader>,
@@ -26,17 +27,16 @@ pub fn options(
 ) -> Div {
     let theme = UiTheme::read(cx);
     let selection = downloader.read(cx).selection();
-    let combine = selection.mode == DownloadMode::Combine;
     let section = Section {
         downloader,
         selection,
         columns: columns(window),
         cx,
     };
-    let content = if combine {
-        section.combine(found)
-    } else {
-        section.selective(found)
+    let (tab, content) = match selection.mode {
+        DownloadMode::Selective => ("selective", section.selective(found)),
+        DownloadMode::Combine => (COMBINE, section.combine(found)),
+        DownloadMode::Extract => (EXTRACT, section.extract(found)),
     };
     let mode = downloader.clone();
     div()
@@ -56,14 +56,15 @@ pub fn options(
                 .child(
                     Tabs::new("download-mode")
                         .aria_label("Download mode")
-                        .selected(if combine { COMBINE } else { "selective" })
+                        .selected(tab)
                         .item(Tab::new("mode-selective", "selective", "Selective"))
                         .item(Tab::new("mode-combine", COMBINE, "Combine"))
+                        .item(Tab::new("mode-extract", EXTRACT, "Extract"))
                         .on_change(move |value, _, cx| {
-                            let chosen = if *value == COMBINE {
-                                DownloadMode::Combine
-                            } else {
-                                DownloadMode::Selective
+                            let chosen = match value.as_ref() {
+                                COMBINE => DownloadMode::Combine,
+                                EXTRACT => DownloadMode::Extract,
+                                _ => DownloadMode::Selective,
                             };
                             mode.update(cx, |downloader, cx| {
                                 downloader.select(|selection| selection.choose_mode(chosen), cx)
@@ -148,6 +149,29 @@ impl Section<'_> {
                 |format| self.selection.combine_video == format,
                 |selection, format| selection.choose_combine_video(format),
             ))
+    }
+
+    /// Without subtitles, as an audio file has no place for them.
+    fn extract(&self, found: &Found) -> Div {
+        let formats = self.formats(
+            "combined",
+            "Video",
+            &found.choices.combined,
+            |format| self.selection.extract == format,
+            |selection, format| selection.choose_extract(format),
+        );
+        self.column(2.).child(formats.unwrap_or_else(|| {
+            div().child(
+                Alert::new("cannot-extract")
+                    .icon(LucideIcon::CircleAlert)
+                    .title("Unable to use Extract Mode!")
+                    .description(
+                        "Cannot use extract mode for this video as it does not have any format \
+                         with both audio and video. Choose an audio format in Selective Mode or \
+                         try another video.",
+                    ),
+            )
+        }))
     }
 
     fn title(&self, id: &'static str, title: &'static str) -> impl IntoElement + use<> {
@@ -261,7 +285,7 @@ mod tests {
     use super::*;
     use crate::state::AppState;
     use crate::testing::{open_found, settle, video};
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{TestAppContext, VisualTestContext};
 
     fn click(id: &'static str, cx: &mut VisualTestContext) {
@@ -342,6 +366,46 @@ mod tests {
         assert!(sections(cx).is_empty(), "not even subtitles");
         cx.update(|window, _| {
             window.find("cannot-combine");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn extract_mode_takes_the_sound_of_a_video(cx: &mut TestAppContext) {
+        let (app, backend, cx) = open_found(video(), cx);
+        click("subtitle-en", cx);
+        click("mode-extract", cx);
+        assert_eq!(sections(cx), ["combined"]);
+        cx.update(|window, _| {
+            assert_eq!(
+                window.find("section-combined").label(),
+                Some("Video".into())
+            );
+        });
+        cx.update(|window, _| {
+            assert!(window.try_find("format-140").is_none());
+            window.find_by_label("Select a stream to extract the audio from");
+        });
+        click("format-18", cx);
+        assert_eq!(selection(&app, cx).extract, "18");
+        cx.update(|window, _| {
+            window.find_by_label("Extract - M4A (from 640x360) • 488.28 KB");
+        });
+        click("start-download", cx);
+        let started = backend.started.borrow();
+        assert_eq!(started[0].selected_format, "18");
+        assert!(started[0].download_config.extract_audio);
+        assert_eq!(started[0].selected_subtitles, None);
+    }
+
+    #[gpui_kit::test]
+    fn extracting_needs_a_stream_with_both(cx: &mut TestAppContext) {
+        let mut media = video();
+        media.formats.retain(|format| format.format_id != "18");
+        let (_, _, cx) = open_found(media, cx);
+        click("mode-extract", cx);
+        assert!(sections(cx).is_empty());
+        cx.update(|window, _| {
+            window.find("cannot-extract");
         });
     }
 
