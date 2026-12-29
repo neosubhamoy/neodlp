@@ -1,11 +1,11 @@
 ---
-title: Library
+title: Queue and Library
 description: Follow running downloads, and find finished ones.
 ---
 
-## Incomplete Downloads
+## Queue
 
-The **Incomplete** tab has the downloads that are running, waiting, paused or have failed.
+**Queue** has the downloads that are running, waiting, paused or have failed. The number next to it in the sidebar tells how many are running or waiting. NeoDLP goes there when you start a download, unless you turn off **Open Queue on Start** in [Settings](/docs/settings).
 
 <Screenshot name="running" alt="Two running downloads and one that waits" />
 
@@ -19,22 +19,36 @@ The **Incomplete** tab has the downloads that are running, waiting, paused or ha
 
 If you quit NeoDLP, running downloads are paused. Resume them the next time.
 
-## Completed Downloads
+## Library
 
-<Screenshot name="library" alt="The library with finished downloads" />
+**Library** has the finished downloads, the latest first.
+
+<Screenshot name="library" alt="The list of finished downloads" />
+
+**All**, **Video** and **Audio** at the top left choose which ones are shown. With the two icons at the top right you choose between a compact list and larger cards with more details. NeoDLP remembers the view.
+
+The search field above them finds downloads by title, playlist, channel or website. If you type several words, all of them must match.
+
+In the list, most actions are icons. Move the pointer over one for its name.
 
 | Action     | Effect                                                                      |
 | ---------- | --------------------------------------------------------------------------- |
 | **Open**   | Plays the file with your default player                                      |
 | **Reveal** | Shows the file in your file manager                                          |
 | **Search** | Searches for the page again, such as for another quality                     |
-| **Remove** | Removes it from the library, and also deletes the file if you check the box  |
+| **Remove** | Removes it from the list, and also deletes the file if you check the box     |
 
-In a wide window, badges on a download tell what is inside the file, such as its codecs. Move the pointer over one for more.
+### Removing Several at Once
+
+Check the boxes in front of the downloads, and press **Remove**, which then appears above them. **Select all** checks everything that **All**, **Video** or **Audio** shows, also on the other pages. If you searched, it checks only what was found. Choosing another one of these, or searching for something else, starts a new selection.
+
+### Details on the Cards
+
+In a wide window, badges on a card tell what is inside the file, such as its codecs. Move the pointer over one for more.
 
 The length and the size are those of the whole video, also if you trimmed it.
 
-"File unavailable" means that the file was moved, renamed or deleted outside of NeoDLP. The library doesn't follow it.
+"File unavailable" means that the file was moved, renamed or deleted outside of NeoDLP. NeoDLP doesn't follow it.
 
 ## Running in the Background
 

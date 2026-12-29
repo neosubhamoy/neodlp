@@ -5,14 +5,21 @@ description: Download only a part of a video, and watch it before you download i
 
 The button with the scissors in the bottom bar opens the **Trimmer**. It is available for single videos whose length is known.
 
-Move the two ends of the slider, or type the times in seconds, and press **Start Download** afterwards. Only that part is downloaded. In a wide window, the library marks the file as **TRIMMED**.
+Move the two ends of the slider, or type the times in seconds, and press **Start Download** afterwards. Only that part is downloaded. In a wide window, the cards in **Library** mark the file as **TRIMMED**.
 
 <Screenshot name="trimmer" alt="The trimmer with a preview and a chosen part" />
 
-<Callout>
-	The file can start some seconds earlier than you chose, as a video can only be cut at certain points. If that
-	bothers you, try an MP4 or M4A format instead of WEBM: they often have more of these points.
-</Callout>
+## Precise Cuts
+
+A video can only be cut at certain points without changing it, so the file can start some seconds earlier than you chose. Turn on **Precise Cuts** in the trimmer to cut exactly at the chosen times.
+
+NeoDLP then encodes that part of the video again, which has a price:
+
+- It takes much longer, especially for WEBM and high resolutions. MP4 is several times faster.
+- The quality gets slightly worse.
+- The codecs can change: WEBM files get VP9 and MP4 files H.264, also if the original was AV1.
+
+It is off for every new download. If a few seconds more don't matter, leave it off.
 
 ## Previews
 

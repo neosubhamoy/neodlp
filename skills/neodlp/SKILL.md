@@ -54,7 +54,7 @@ Start directly if the user said what they want. The best quality is the default:
 | At most a certain size | `"quality": "1080p"` |
 | An MP4 file | `"output_format": "mp4"` |
 | Subtitles | `"subtitles": ["en"]`, with codes from a lookup |
-| A part of a video | `"trim": {"start": 65, "end": 90}`, in seconds |
+| A part of a video | `"trim": {"start": 65, "end": 90}`, in seconds. It can start some seconds earlier. Add `"precise": true` only if the user needs exact times: it is much slower |
 | Some videos of a playlist | `"playlist_items": [1, 2, 5]` |
 
 Leave out `output_format` unless the user needs a certain type of file.

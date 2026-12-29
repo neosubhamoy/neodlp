@@ -96,7 +96,7 @@ All paths are below `http://127.0.0.1:53512/api/v1`. Bodies and answers are JSON
 | `playlist_items`  | Positions in a playlist, such as `[1, 2, 5]`. All of them if left out                               |
 | `embed_metadata`  | `true` or `false`. The user's settings decide if left out                                           |
 | `embed_thumbnail` | `true` or `false`. The user's settings decide if left out                                           |
-| `trim`            | Only a part of a video, in seconds: `{"start": 10, "end": 25.5}`. It can [start earlier](/docs/trimming) |
+| `trim`            | Only a part of a video, in seconds: `{"start": 10, "end": 25.5}`. It can start earlier, except with `"precise": true`, which is [much slower](/docs/trimming#precise-cuts) |
 
 The answer has the status 201 and the new [download](#following-a-download). With a `url` it takes some seconds, as the page is looked up first.
 

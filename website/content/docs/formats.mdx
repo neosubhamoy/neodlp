@@ -3,7 +3,7 @@ title: Formats
 description: Choose the quality, the sound, the subtitles and the type of the file.
 ---
 
-After a search, NeoDLP lists what the website offers. Many websites keep the picture and the sound of a video apart, so there are two ways to choose.
+After a search, NeoDLP lists what the website offers. Many websites keep the picture and the sound of a video apart, so there are three ways to choose.
 
 ## Selective
 
@@ -15,7 +15,7 @@ Pick one entry from the list.
 | **Quality Presets**  | On YouTube, sizes that come with the sound that fits them            |
 | **Audio**            | Only the sound                                                       |
 | **Video (no audio)** | Only the picture. Use [Combine](#combine) to add sound               |
-| **Video**            | Formats that have a picture and sound already                        |
+| **Video**            | Formats that have a picture and sound already. [Extract](#extract) keeps only their sound |
 
 Which sections there are depends on the website.
 
@@ -28,6 +28,16 @@ Pick a video and one or more audio formats yourself, to get a certain size with 
 A file with several audio formats has a track for each, which you can switch between in your player.
 
 <Screenshot name="combine" alt="A video and an audio format chosen in the Combine tab" />
+
+## Extract
+
+Pick a format that has a picture and sound, and only its sound is kept. Use it for websites that have no separate audio formats. If there are some, choose one under **Audio** in **Selective** instead, as that loads less.
+
+The whole video has to be loaded first, so the size in the bottom bar is that of the video. The file you get is much smaller.
+
+The sound stays as it is, usually as M4A or OPUS, unless you choose another **Output Format** in the [configurations](#configurations) or an [audio format](/docs/settings#formats) in the settings. It can be [trimmed](/docs/trimming) like any other download. Subtitles are left out, as audio files have no place for them.
+
+<Screenshot name="extract" alt="A video format whose sound is extracted, chosen in the Extract tab" />
 
 ## Subtitles
 
