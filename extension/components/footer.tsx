@@ -1,3 +1,6 @@
+import { IndianFlagIcon } from "@/components/icons";
+import { Heart } from "lucide-react";
+
 export default function Footer() {
 	const manifest = browser.runtime.getManifest();
 
@@ -14,10 +17,10 @@ export default function Footer() {
 				>
 					MIT License
 				</a>{" "}
-				<br></br> Made with ❤️ by{" "}
-				<a href="https://neosubhamoy.com" target="_blank">
-					Subhamoy
-				</a>
+				<br></br> Proudly made with{" "}
+				<Heart className="inline size-3 mb-0.5 fill-primary stroke-primary" />{" "}
+				in India{" "}
+				<IndianFlagIcon className="inline h-auto w-4 ml-0.5 mb-[0.1rem]" />
 			</p>
 		</footer>
 	);

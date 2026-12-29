@@ -1,3 +1,4 @@
+import { choose } from "@/lib/choose";
 import { AppError, ask } from "@/lib/host";
 import {
 	ALL_SITES,
@@ -105,17 +106,11 @@ export default defineBackground(() => {
 	}
 
 	/** Returns what went wrong, in words for the button. */
-	async function choose(id: string, format: string, url: string) {
+	async function chosen(id: string, format: string, url: string) {
+		const open = (id: string, format: string) =>
+			ask({ command: "choose", id, format }, ANSWER);
 		try {
-			try {
-				await ask({ command: "choose", id, format }, ANSWER);
-			} catch (error) {
-				const gone = ["expired", "not_running"];
-				if (!(error instanceof AppError && gone.includes(error.code)))
-					throw error;
-				// The app was restarted, or it was too long ago.
-				await search(url);
-			}
+			await choose({ open, lookUp, search }, id, format, url);
 			return null;
 		} catch (error) {
 			checked = null;
@@ -139,7 +134,7 @@ export default defineBackground(() => {
 				case "detect":
 					return detect(message.url || (sender.tab?.url ?? ""), message.src);
 				case "choose":
-					return choose(message.id, message.format, message.url);
+					return chosen(message.id, message.format, message.url);
 			}
 		};
 		answer().then(respond, () => respond(null));
