@@ -213,7 +213,7 @@ impl Preview {
         }
     }
 
-    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(media) = self.media.clone() else {
             return;
         };
@@ -307,7 +307,7 @@ impl Preview {
         cx.notify();
     }
 
-    /// Keys for the player, whatever part of the trimmer has the focus.
+    /// Keys for the player, whatever part of the dialog has the focus.
     pub fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Playing { status, .. } = &self.stage else {
             return;

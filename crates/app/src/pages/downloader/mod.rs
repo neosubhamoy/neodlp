@@ -9,6 +9,7 @@ pub mod search;
 pub mod state;
 pub mod trimmer;
 pub mod video;
+pub mod watch;
 
 use super::{WIDE, container_width};
 use crate::state::AppState;
@@ -28,6 +29,7 @@ use neodlp_core::sponsored::Slot;
 use search::SearchCard;
 use state::{Downloader, Found};
 use std::rc::Rc;
+use watch::Watch;
 
 /// About as high as a playlist's video is with the space below it. Scrolling needs to know how much
 /// there is of what wasn't shown yet.
@@ -42,6 +44,7 @@ pub struct DownloaderPage {
     downloader: Entity<Downloader>,
     search: Entity<SearchCard>,
     bottom_bar: Entity<BottomBar>,
+    watch: Entity<Watch>,
     /// What the scroll positions belong to.
     shown: Option<Found>,
     left: ScrollHandle,
@@ -58,6 +61,7 @@ impl DownloaderPage {
             downloader,
             search: cx.new(|cx| SearchCard::new(window, cx)),
             bottom_bar: cx.new(|cx| BottomBar::new(window, cx)),
+            watch: cx.new(|cx| Watch::new(window, cx)),
             shown: None,
             left: ScrollHandle::new(),
             right: ScrollHandle::new(),
@@ -90,7 +94,7 @@ impl DownloaderPage {
             let videos = playlist::videos(&self.downloader, found, &list, window, cx);
             (state.shares.playlist, videos)
         } else {
-            let metadata = video::metadata(found, &self.left, window, cx);
+            let metadata = video::metadata(found, &self.watch, &self.left, window, cx);
             (state.shares.video, metadata)
         };
         let is_playlist = found.media.kind == MediaKind::Playlist;
@@ -158,6 +162,7 @@ impl Render for DownloaderPage {
             .child(page)
             .when(self.shown.is_some(), |page| {
                 page.child(self.bottom_bar.clone())
+                    .child(self.watch.clone())
             })
     }
 }

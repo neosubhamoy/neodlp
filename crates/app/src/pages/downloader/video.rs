@@ -1,6 +1,7 @@
 //! What is known about the video, on the left side.
 
 use super::state::Found;
+use super::watch::{Watch, play_button};
 use super::{extracted_from, heading, scroll_column};
 use crate::images::ImageSize;
 use crate::ui::theme::{UiTheme, primitives::text};
@@ -8,23 +9,41 @@ use crate::widgets::choice_card::creator;
 use crate::widgets::thumbnail::Thumbnail;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ScrollHandle, Window, div, px};
+use gpui_kit::{App, Div, Entity, ScrollHandle, Window, div, px};
 use neodlp_core::logic::format;
 use neodlp_core::logic::media::Media;
 
 const UNKNOWN: &str = "unknown";
 
-pub fn metadata(found: &Found, scroll: &ScrollHandle, window: &Window, cx: &App) -> Div {
+pub fn metadata(
+    found: &Found,
+    watch: &Entity<Watch>,
+    scroll: &ScrollHandle,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let theme = UiTheme::read(cx);
     let video = &found.media;
     let title = video.title.as_deref().filter(|title| !title.is_empty());
+    let play = Watch::can_play(video).then(|| {
+        div()
+            .absolute()
+            .bottom(theme.space(2.))
+            .right(theme.space(2.))
+            .child(play_button(watch))
+    });
     let content = div()
         .flex()
         .flex_col()
         .gap(theme.space(2.))
         .child(
-            Thumbnail::new("video-thumbnail", video.thumbnail.clone(), ImageSize::Full)
-                .radius(theme.radius.lg),
+            div()
+                .relative()
+                .child(
+                    Thumbnail::new("video-thumbnail", video.thumbnail.clone(), ImageSize::Full)
+                        .radius(theme.radius.lg),
+                )
+                .children(play),
         )
         .child(
             div()
