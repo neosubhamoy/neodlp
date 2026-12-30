@@ -1,0 +1,25 @@
+---
+import "@/styles/global.css";
+const { title } = Astro.props;
+// Without the analytics and search engines of the public pages.
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("X-Frame-Options", "DENY");
+---
+
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width" />
+		<meta name="robots" content="noindex" />
+		<link rel="icon" type="image/svg+xml" href="/neodlp.svg" />
+		<title>{title}</title>
+		<script is:inline>
+			const theme = localStorage.getItem('theme');
+			const dark = !theme || theme === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : theme === 'dark';
+			document.documentElement.classList.toggle('dark', dark);
+		</script>
+	</head>
+	<body class="min-h-screen">
+		<slot />
+	</body>
+</html>

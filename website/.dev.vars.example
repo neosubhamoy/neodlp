@@ -1,0 +1,2 @@
+# Copy to .dev.vars. Any long random text: openssl rand -base64 32
+BETTER_AUTH_SECRET=

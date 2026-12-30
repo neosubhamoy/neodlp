@@ -1,0 +1,11 @@
+---
+import Login from "@/components/admin/login";
+import Admin from "@/layouts/admin.astro";
+import { userOf } from "@/lib/auth";
+
+if (await userOf(Astro)) return Astro.redirect("/admin");
+---
+
+<Admin title="Log In - NeoDLP">
+	<Login client:load />
+</Admin>

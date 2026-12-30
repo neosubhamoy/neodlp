@@ -82,9 +82,10 @@ jobs:
           cache: npm
           cache-dependency-path: website/package-lock.json
 
-      - name: 🧪 Build with the documentation
+      - name: 🧪 Test, and build with the documentation
         run: |
           npm ci
+          npm test
           npm run build
 
   tests:

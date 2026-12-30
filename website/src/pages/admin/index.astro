@@ -1,0 +1,12 @@
+---
+import Dashboard from "@/components/admin/dashboard";
+import Admin from "@/layouts/admin.astro";
+import { userOf } from "@/lib/auth";
+
+const user = await userOf(Astro);
+if (!user) return Astro.redirect("/admin/login");
+---
+
+<Admin title="Dashboard - NeoDLP">
+	<Dashboard email={user.email} client:only="react" />
+</Admin>
