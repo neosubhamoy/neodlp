@@ -3,7 +3,7 @@ export default function PrivacyPolicySection() {
 		<section className="flex flex-col w-full min-h-screen">
 			<div className="flex flex-col items-center justify-center text-center gap-2 pt-14 pb-4">
 				<h1 className="text-4xl font-bold">Privacy Policy</h1>
-				<p className="lg:text-lg text-muted-foreground">Updated: 5/12/2025</p>
+				<p className="lg:text-lg text-muted-foreground">Updated: 30/12/2026</p>
 			</div>
 			<div className="flex flex-col items-center justify-center text-center gap-5 mt-10">
 				<div className="flex flex-col items-center justify-center text-center text-muted-foreground max-w-7xl px-4">
@@ -86,6 +86,24 @@ export default function PrivacyPolicySection() {
 						identifiable. The purpose of the information is for analyzing
 						trends, administering the site, tracking users' movement on the
 						website, and gathering demographic information.
+					</p>
+					<br></br>
+					<h2 className="text-2xl text-foreground font-semibold mb-2">
+						Sponsored Content and Active Users in the NeoDLP App
+					</h2>
+					<p>
+						The NeoDLP app loads announcements from this website. Unless you
+						turn it off in its settings, the NeoDLP app loads sponsored content
+						from this website and reports when it was shown or clicked. We only
+						store how often that happened per day and place in the app, without
+						anything that identifies you or tells what you download.
+					</p>
+					<p>
+						Unless you turn it off in its settings, the NeoDLP app also tells
+						this website once a day that it is in use, and on which day it was
+						last counted. It sends no identifier, and we only store how many
+						apps were in use, per day and per month. The Flatpak version neither
+						loads sponsored content nor is counted.
 					</p>
 					<br></br>
 					<h2 className="text-2xl text-foreground font-semibold mb-2">

@@ -30,8 +30,32 @@ Want to run/build NeoDLP Website from the source code? Follow these simple steps
 npm run dev              # for development
 npm run build            # for production build
 
+npm test                 # unit tests
 npm run format           # format the code
 ```
+
+## Dashboard
+
+The app's sponsored content comes from `/api/sponsored` and its announcements from `/api/announcements`. It reports to `/api/active` once a day, which gives the number of active users without any ID. All of it is found at `/admin`. It is stored on Cloudflare: D1 (everything but the pictures, also the login), R2 (pictures) and KV (cache). To try it on your computer:
+
+```shell
+cp .dev.vars.example .dev.vars       # then put a random secret into it
+npm run db:local                     # create the tables
+npm run admin -- you@example.com     # create the first login, or get back in with a new password
+npm run dev                          # http://localhost:4321/admin
+```
+
+To try the app with it, build that with `NEODLP_TEST_WEBSITE=http://localhost:4321`.
+
+For the real website, do this once. `npx cf d1 list` shows the id of the database after the first deployment:
+
+```shell
+npm run deploy -- --secrets-file <file with BETTER_AUTH_SECRET=...>
+npm run db:remote -- <database id>
+npm run admin -- you@example.com <database id>
+```
+
+After changing `migrations/`, run `npm run db:remote` again. Whoever has a login may change everything: there is no sign-up, admins add each other in the dashboard. `npm run admin` also turns two-factor authentication off, for the case that nobody can log in anymore. A new `BETTER_AUTH_SECRET` makes everyone set it up again.
 
 ## License
 
