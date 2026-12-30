@@ -17,7 +17,7 @@ export default function Footer() {
 				>
 					MIT License
 				</a>{" "}
-				<br></br> Proudly made with{" "}
+				<br></br> Proudly Made with{" "}
 				<Heart className="inline size-3 mb-0.5 fill-primary stroke-primary" />{" "}
 				in India{" "}
 				<IndianFlagIcon className="inline h-auto w-4 ml-0.5 mb-[0.1rem]" />
