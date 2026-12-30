@@ -50,8 +50,9 @@ fn general(preview_format: &Entity<SelectState>, cx: &App) -> Div {
     let values = settings(cx);
     let downloads = &values.downloads;
     let (parallel, retries) = (downloads.max_parallel_downloads, downloads.max_retries);
+    let flatpak = AppState::get(cx).environment.flatpak;
     // Under Flatpak there is neither.
-    let telemetry = (!AppState::get(cx).environment.flatpak).then(|| {
+    let telemetry = (!flatpak).then(|| {
         section(
             "Telemetry and Sponsored Content",
             "Show sponsored content at a few places in the app and count active users, which helps \
@@ -133,7 +134,7 @@ fn general(preview_format: &Entity<SelectState>, cx: &App) -> Div {
             )),
             section(
                 "Preview Quality",
-                "Choose which format is played when you preview a video in the trimmer. The best \
+                "Choose which format is played when you play a video before downloading it. The best \
                  one available up to that size is used, always with the best audio (lower ones \
                  load faster)",
                 cx,
@@ -161,6 +162,25 @@ fn general(preview_format: &Entity<SelectState>, cx: &App) -> Div {
         .into_iter()
         .chain(telemetry)
         .chain([
+            section(
+                "Autostart",
+                if flatpak {
+                    "Start NeoDLP in the background when you log in to your computer (not \
+                     available on flatpak)"
+                } else {
+                    "Start NeoDLP in the background when you log in to your computer, if disabled \
+                     you have to start it yourself"
+                },
+                cx,
+            )
+            .child(switch(
+                "autostart",
+                "Autostart",
+                values.autostart && !flatpak,
+                flatpak,
+                |s, on| s.autostart = on,
+                cx,
+            )),
             section(
                 "Quit on Close",
                 "Wheather to quit the app when the main window is closed, if disabled the app will \

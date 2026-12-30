@@ -8,6 +8,7 @@
         <array>
             <string>/Applications/NeoDLP.app/Contents/MacOS/neodlp</string>
             <string>--hidden</string>
+            <string>--autostart</string>
         </array>
         <key>RunAtLoad</key>
         <true/>

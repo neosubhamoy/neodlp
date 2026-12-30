@@ -19,6 +19,7 @@ import http.server
 import json
 import os
 import platform
+import re
 import shutil
 import sqlite3
 import struct
@@ -184,7 +185,7 @@ def install(kind, package):
 def program(kind):
     if SYSTEM == "Windows":
         command = registry(kind, r"Software\Microsoft\Windows\CurrentVersion\Run", "NeoDLP")
-        expect(command.startswith('"') and command.endswith('neodlp.exe" --hidden'), f"Autostart runs {command}")
+        expect(command.startswith('"') and re.search(r'neodlp\.exe" --hidden( --autostart)?$', command), f"Autostart runs {command}")
         return Path(command.split('"')[1])
     return Path("/Applications/NeoDLP.app/Contents/MacOS/neodlp" if kind == "app" else "/usr/bin/neodlp")
 
@@ -303,6 +304,34 @@ def check_app(kind):
         stop_all()
         print(log.read_text(errors="replace"))
     check_data()
+    check_autostart(kind)
+
+
+def check_autostart(kind):
+    """The system's entry has to say who starts the app, which then ends if the user doesn't want that."""
+    step("Start with the system, although that is turned off")
+    if SYSTEM == "Windows":
+        entry = registry(kind, r"Software\Microsoft\Windows\CurrentVersion\Run", "NeoDLP")
+    elif kind == "app":
+        entry = (HOME / f"Library/LaunchAgents/{ID}.plist").read_text()
+    else:
+        entry = Path("/etc/xdg/autostart/neodlp-autostart.desktop").read_text()
+    expect("--hidden" in entry and "--autostart" in entry, f"The entry is {entry}")
+    with closing(open_database()) as database:
+        database.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('autostart', ?)", (json.dumps({"value": False}),))
+        database.commit()
+    app = subprocess.Popen([str(program(kind)), "--hidden", "--autostart"])
+    try:
+        code = app.wait(timeout=30)
+        expect(code == 0, f"The app ended with {code}")
+    except subprocess.TimeoutExpired:
+        raise Failed("The app stays although autostart is turned off")
+    finally:
+        app.kill()
+        stop_all()
+    with closing(open_database()) as database:
+        database.execute("DELETE FROM settings WHERE key = 'autostart'")
+        database.commit()
 
 
 def check_files(kind):

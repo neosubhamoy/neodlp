@@ -8,13 +8,14 @@ use neodlp_app::backend::CoreBackend;
 use neodlp_app::lifecycle::{self, DesktopRequest};
 use neodlp_app::services::single_instance::{self, Launch};
 use neodlp_app::services::tray::Tray;
-use neodlp_app::services::{package, raise};
+use neodlp_app::services::{autostart, package, raise};
 use neodlp_app::state::{AppState, Environment};
 use neodlp_app::{bridge, theme, window};
 use neodlp_core::app::{Core, CorePaths, open_database};
 use neodlp_core::events::EventReceiver;
 use neodlp_core::logs;
 use neodlp_core::paths::AppPaths;
+use neodlp_core::settings;
 use neodlp_core::sidecar::Launcher;
 use neodlp_core::tools::ytdlp::Platform;
 use std::cell::RefCell;
@@ -41,7 +42,9 @@ fn main() {
 
     let runtime = Runtime::new().expect("the Tokio runtime can't start");
     let backend = match start_backend(&runtime) {
-        Ok(backend) => backend,
+        Ok(Some(backend)) => backend,
+        // The system started it, but the user has turned that off.
+        Ok(None) => return,
         Err(e) => {
             log::error!("NeoDLP can't start: {e}");
             app.run(move |cx| {
@@ -83,7 +86,8 @@ fn main() {
     drop(tray);
 }
 
-fn start_backend(runtime: &Runtime) -> Result<(CoreBackend, EventReceiver, bool), String> {
+/// Nothing if the app isn't wanted now.
+fn start_backend(runtime: &Runtime) -> Result<Option<(CoreBackend, EventReceiver, bool)>, String> {
     let paths = AppPaths::current()?;
     logs::init(&paths.log_dir);
     let launcher = Launcher::for_current_app(paths.data_dir.clone())
@@ -91,6 +95,13 @@ fn start_backend(runtime: &Runtime) -> Result<(CoreBackend, EventReceiver, bool)
     let flatpak = launcher.is_flatpak();
     let _guard = runtime.enter();
     let database = runtime.block_on(open_database(&paths.config_dir))?;
+    if autostart::is_autostart() {
+        let saved = runtime.block_on(settings::store(database.clone()).load());
+        if !autostart::is_wanted(&saved.map_err(|e| e.to_string())) {
+            log::info!("NeoDLP doesn't start with the system, as the settings ask");
+            return Ok(None);
+        }
+    }
     let core_paths = CorePaths {
         config_dir: paths.config_dir.clone(),
         resource_dir: paths.resource_dir.clone(),
@@ -99,9 +110,9 @@ fn start_backend(runtime: &Runtime) -> Result<(CoreBackend, EventReceiver, bool)
         extension_config: paths.extension_config.clone(),
     };
     let (core, events) = Core::new(core_paths, launcher, database);
-    Ok((
+    Ok(Some((
         CoreBackend::new(core, runtime.handle().clone(), &paths, package::current()),
         events,
         flatpak,
-    ))
+    )))
 }

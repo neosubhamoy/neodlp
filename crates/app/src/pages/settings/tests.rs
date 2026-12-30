@@ -73,6 +73,7 @@ fn general(cx: &mut TestAppContext) {
             "telemetry-and-sponsored-content",
             "telemetry_and_sponsored_content=false",
         ),
+        ("autostart", "autostart=false"),
         ("quit-on-close", "quit_on_close=true"),
         ("aria2", "use_aria2=true"),
         // The middle of the sliders.
@@ -96,6 +97,20 @@ fn flatpak_has_no_choice_about_telemetry(cx: &mut TestAppContext) {
             assert!(window.try_find("quit-on-close").is_some());
         });
     }
+}
+
+#[gpui_kit::test]
+fn flatpak_cannot_start_with_the_system(cx: &mut TestAppContext) {
+    let environment = Environment {
+        flatpak: true,
+        ..Environment::test()
+    };
+    // Even if the settings came from another package.
+    let on = with(|s| s.autostart = true);
+    let (_, backend, cx) = open_settings_in(environment, on, AppTab::General, cx);
+    assert!(is_disabled("autostart", cx) && !is_on("autostart", cx));
+    click("autostart", cx);
+    assert!(backend.saved().is_empty());
 }
 
 #[gpui_kit::test]

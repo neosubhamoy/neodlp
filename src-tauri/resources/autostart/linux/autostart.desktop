@@ -3,6 +3,6 @@ Type=Application
 Name=neodlp
 Icon=neodlp
 Comment=NeoDLP Autostart
-Exec=/usr/bin/neodlp --hidden
+Exec=/usr/bin/neodlp --hidden --autostart
 StartupNotify=false
 Terminal=false

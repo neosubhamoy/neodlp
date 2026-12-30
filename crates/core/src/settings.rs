@@ -47,6 +47,8 @@ pub struct Settings {
     pub update_notification: bool,
     pub download_completion_notification: bool,
     pub quit_on_close: bool,
+    /// Whether the app stays when the system starts it. Flatpak never starts it.
+    pub autostart: bool,
     pub websocket_port: u16,
     /// `best`, or the largest size of the video in previews, such as `1080`.
     pub preview_format: String,
@@ -74,6 +76,7 @@ impl Default for Settings {
             update_notification: true,
             download_completion_notification: false,
             quit_on_close: false,
+            autostart: !is_flatpak(),
             websocket_port: 53511,
             preview_format: "best".into(),
             open_queue_on_start: true,
@@ -132,6 +135,7 @@ mod tests {
         expected["preview_format"] = "best".into();
         expected["open_queue_on_start"] = true.into();
         expected["telemetry_and_sponsored_content"] = true.into();
+        expected["autostart"] = (!is_flatpak()).into();
         assert_eq!(to_value(Settings::default()).unwrap(), expected);
     }
 
