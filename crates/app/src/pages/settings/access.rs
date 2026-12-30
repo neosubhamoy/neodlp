@@ -12,6 +12,7 @@ use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::dialog::DialogHandle;
 use crate::ui::theme::{UiTheme, primitives::text};
 use crate::widgets::question::question;
+use crate::widgets::sponsored;
 use gpui_icons::LucideIcon;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -19,6 +20,7 @@ use gpui_kit::{
     Task, TestSupportExt as _, Window, div,
 };
 use neodlp_core::integrations::Integration;
+use neodlp_core::sponsored::Slot;
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -438,6 +440,7 @@ impl Render for AccessTab {
             .child(self.line(skill, SKILL.into(), cx)),
             div().child(self.port.clone()),
         ];
-        panel(sections, cx).child(self.renew_dialog(window, cx))
+        let sponsored = (!api).then(|| sponsored::card_for(Slot::Mcp, cx)).flatten();
+        sponsored::above(sponsored, panel(sections, cx), cx).child(self.renew_dialog(window, cx))
     }
 }

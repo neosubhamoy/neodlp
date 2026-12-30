@@ -1,13 +1,17 @@
 //! What the app knows while it runs. It lives as long as the app, not the window, so closing to
 //! the tray loses nothing. Views observe the entities they show.
 
+use crate::activity::{self, Activity};
+use crate::announcements::{self, News};
 use crate::backend::Backend;
+use crate::connection::Connection;
 use crate::frame::chosen::ChosenVideo;
 use crate::images::Images;
 use crate::pages::downloader::state::Downloader;
 use crate::pages::library::state::Library;
 use crate::pages::settings::state::SettingsView;
 use crate::settings::SettingsState;
+use crate::sponsored::{self, SponsoredContent};
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
 use neodlp_core::downloader::manager::{LogLevel, ProgressEvent};
 use neodlp_core::downloader::repo::DownloadState;
@@ -52,6 +56,10 @@ pub struct AppState {
     pub page: Entity<Page>,
     pub sidebar: Entity<Sidebar>,
     pub images: Entity<Images>,
+    pub news: Entity<News>,
+    pub sponsored: Entity<SponsoredContent>,
+    pub activity: Entity<Activity>,
+    pub connection: Entity<Connection>,
 }
 
 impl Global for AppState {}
@@ -74,8 +82,18 @@ impl AppState {
             page: cx.new(|_| Page::default()),
             sidebar: cx.new(|_| Sidebar { open: true }),
             images: cx.new(|_| Images::default()),
+            news: cx.new(|_| News::default()),
+            sponsored: cx.new(|_| SponsoredContent::default()),
+            activity: cx.new(|_| Activity::default()),
+            connection: cx.new(|_| Connection::default()),
         };
         cx.set_global(state.clone());
+        cx.observe(&state.settings, |_, cx| {
+            announcements::follow_settings(cx);
+            sponsored::follow_settings(cx);
+            activity::follow_settings(cx);
+        })
+        .detach();
         state
     }
 

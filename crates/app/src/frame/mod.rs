@@ -6,6 +6,7 @@ pub mod logs;
 pub mod navbar;
 pub mod sidebar;
 pub mod update;
+pub mod welcome;
 
 use crate::state::Page;
 use gpui_icons::LucideIcon;

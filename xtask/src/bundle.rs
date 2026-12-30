@@ -178,8 +178,10 @@ pub fn call(command: &mut Command) -> Result<(), String> {
 /// `cargo` for building what users get.
 pub fn release_build(target: Target, action: &str) -> Command {
     let mut cargo = Command::new("cargo");
-    // Another key and server for updates, see `updater/mod.rs`.
-    cargo.env_remove("NEODLP_TEST_MANIFEST").env_remove("NEODLP_TEST_KEY");
+    // Another key and other servers, see `updater/mod.rs` and `website.rs`.
+    for name in ["NEODLP_TEST_MANIFEST", "NEODLP_TEST_KEY", "NEODLP_TEST_WEBSITE"] {
+        cargo.env_remove(name);
+    }
     cargo.current_dir(root()).args([action, "--release", "--locked", "--target", &target.triple()]);
     match target.os {
         Os::MacOs => {

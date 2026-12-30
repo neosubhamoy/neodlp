@@ -1,7 +1,8 @@
 //! Every control saves the right value under the right key, and shows what is saved.
 
 use super::state::{AppTab, Server, show};
-use crate::testing::{click, open_settings, settle, toasts, type_over};
+use crate::state::Environment;
+use crate::testing::{click, open_settings, open_settings_in, settle, toasts, type_over};
 use futures::channel::oneshot;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{TestAppContext, VisualTestContext};
@@ -68,6 +69,10 @@ fn general(cx: &mut TestAppContext) {
             "strict_downloadablity_check=true",
         ),
         ("open-queue-on-start", "open_queue_on_start=false"),
+        (
+            "telemetry-and-sponsored-content",
+            "telemetry_and_sponsored_content=false",
+        ),
         ("quit-on-close", "quit_on_close=true"),
         ("aria2", "use_aria2=true"),
         // The middle of the sliders.
@@ -75,6 +80,22 @@ fn general(cx: &mut TestAppContext) {
         ("max-retries", "max_retries=51"),
     ];
     each_saves(Settings::default(), AppTab::General, &controls, cx);
+}
+
+#[gpui_kit::test]
+fn flatpak_has_no_choice_about_telemetry(cx: &mut TestAppContext) {
+    for (flatpak, there) in [(false, true), (true, false)] {
+        let environment = Environment {
+            flatpak,
+            ..Environment::test()
+        };
+        let (_, _, cx) = open_settings_in(environment, Settings::default(), AppTab::General, cx);
+        cx.update(|window, _| {
+            let switch = window.try_find("telemetry-and-sponsored-content");
+            assert_eq!(switch.is_some(), there);
+            assert!(window.try_find("quit-on-close").is_some());
+        });
+    }
 }
 
 #[gpui_kit::test]

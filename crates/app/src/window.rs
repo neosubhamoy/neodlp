@@ -1,11 +1,13 @@
 //! The main window: its frame and the page inside.
 
+use crate::connection;
 use crate::frame::chosen::ChosenDialog;
 use crate::frame::is_narrow;
 use crate::frame::logs::LogViewer;
 use crate::frame::navbar::navbar;
 use crate::frame::sidebar::Sidebar;
 use crate::frame::update::UpdateDialog;
+use crate::frame::welcome::WelcomeDialog;
 use crate::lifecycle;
 use crate::pages::downloader::DownloaderPage;
 use crate::pages::library::completed::CompletedPage;
@@ -136,6 +138,7 @@ pub struct MainWindow {
     settings: Entity<SettingsPage>,
     update: Entity<UpdateDialog>,
     chosen: Entity<ChosenDialog>,
+    welcome: Entity<WelcomeDialog>,
     toasts: Entity<ToastState>,
     /// How many toasts were passed on to `toasts`.
     toasts_seen: usize,
@@ -162,6 +165,7 @@ impl MainWindow {
             }),
             cx.observe(&app.settings, |_, _, cx| cx.notify()),
             cx.observe(&app.sidebar, |_, _, cx| cx.notify()),
+            cx.observe(&app.connection, |_, _, cx| cx.notify()),
             cx.observe(&app.downloads, |_, _, cx| cx.notify()),
             cx.observe(&app.tools, |_, _, cx| cx.notify()),
             cx.observe(&app.toasts, |this, _, cx| this.show_toasts(cx)),
@@ -177,6 +181,7 @@ impl MainWindow {
             settings: cx.new(|cx| SettingsPage::new(window, cx)),
             update: cx.new(|cx| UpdateDialog::new(window, cx)),
             chosen: cx.new(|cx| ChosenDialog::new(window, cx)),
+            welcome: cx.new(|cx| WelcomeDialog::new(window, cx)),
             toasts: cx.new(ToastState::new),
             toasts_seen: 0,
             sidebar_over_page: false,
@@ -489,6 +494,7 @@ impl Render for MainWindow {
                         move |window, cx| toggle(&(), window, cx),
                         cx,
                     ))
+                    .children(connection::notice(cx))
                     .child(self.page(page)),
             )
             .when(narrow && self.sidebar_over_page, |frame| {
@@ -497,6 +503,7 @@ impl Render for MainWindow {
             .child(self.logs.clone())
             .child(self.update.clone())
             .child(self.chosen.clone())
+            .child(self.welcome.clone())
             .child(self.toasts.clone())
             .when_some(
                 match decorations {

@@ -123,26 +123,39 @@ fn more_options(cx: &mut App) {
 
 pub struct ChosenDialog {
     dialog: DialogHandle,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
+}
+
+/// The disclaimer of the first start goes first.
+fn is_due(cx: &App) -> bool {
+    let app = AppState::get(cx);
+    app.chosen.read(cx).is_open() && !app.settings.read(cx).needs_disclaimer()
 }
 
 impl ChosenDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let chosen = AppState::get(cx).chosen;
-        let open = chosen.read(cx).is_open();
-        let subscription = cx.observe_in(&chosen, window, |this, chosen, window, cx| {
-            let open = chosen.read(cx).is_open();
-            if open && !this.dialog.is_open() {
-                this.dialog.open(window, cx);
-            } else if !open && this.dialog.is_open() {
-                this.dialog.close(window, cx);
-            }
-            cx.notify();
-        });
+        let app = AppState::get(cx);
         Self {
-            dialog: DialogHandle::new(open),
-            _subscription: subscription,
+            dialog: DialogHandle::new(is_due(cx)),
+            _subscriptions: [
+                cx.observe_in(&app.chosen, window, |this, _, window, cx| {
+                    this.follow(window, cx)
+                }),
+                cx.observe_in(&app.settings, window, |this, _, window, cx| {
+                    this.follow(window, cx)
+                }),
+            ],
         }
+    }
+
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = is_due(cx);
+        if open && !self.dialog.is_open() {
+            self.dialog.open(window, cx);
+        } else if !open && self.dialog.is_open() {
+            self.dialog.close(window, cx);
+        }
+        cx.notify();
     }
 }
 

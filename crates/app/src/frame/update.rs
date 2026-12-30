@@ -294,7 +294,8 @@ fn progress(cx: &App) -> impl IntoElement + use<> {
 mod tests {
     use super::*;
     use crate::backend::Loaded;
-    use crate::testing::{FakeBackend, download, open_window_on, release, settle};
+    use crate::state::Environment;
+    use crate::testing::{FakeBackend, download, open_window_in, release, settle};
     use futures::channel::oneshot;
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{TestAppContext, VisualTestContext};
@@ -302,7 +303,11 @@ mod tests {
 
     fn open(cx: &mut TestAppContext) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
         let backend = FakeBackend::new(Loaded::default());
-        let (_, app, backend, cx) = open_window_on(Platform::Windows, backend, cx);
+        let environment = Environment {
+            platform: Platform::Windows,
+            ..Environment::test()
+        };
+        let (_, app, backend, cx) = open_window_in(environment, backend, cx);
         cx.update(|_, cx| {
             app.tools.update(cx, |tools, cx| {
                 tools.app_update = Some(release("9.0.0"));

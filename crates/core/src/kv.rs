@@ -15,9 +15,25 @@ pub struct KvPairs {
     pub macos_registered_version: Option<String>,
     pub linux_registered_version: Option<String>,
     pub completed_view: View,
+    /// Whether the user has confirmed what is shown at the first start.
+    pub disclaimer_accepted: bool,
+    /// The ids of the announcements that the user has closed, oldest first.
+    pub closed_announcements: Vec<String>,
+    /// The day this app was last counted as an active user, see `activity.rs`.
+    pub last_counted: Option<String>,
 }
 
+/// How many closed announcements are remembered.
+const MAX_CLOSED: usize = 100;
+
 impl KvPairs {
+    pub fn close_announcement(&mut self, id: &str) {
+        self.closed_announcements.retain(|closed| closed != id);
+        self.closed_announcements.push(id.into());
+        let surplus = self.closed_announcements.len().saturating_sub(MAX_CLOSED);
+        self.closed_announcements.drain(..surplus);
+    }
+
     /// The app version that last put its integration files in place. The Windows installer does
     /// that itself.
     pub fn registered_version(&self, platform: Platform) -> Option<&str> {
@@ -69,6 +85,15 @@ mod tests {
         assert_eq!(store.load().await.unwrap().completed_view, View::List);
         store.update(|kv| kv.completed_view = View::Cards).await.unwrap();
         assert_eq!(store.load().await.unwrap().completed_view, View::Cards);
+    }
+
+    #[tokio::test]
+    async fn the_last_closed_announcements_are_remembered() {
+        let store = store(memory_pool().await);
+        store.update(|kv| (0..=MAX_CLOSED).for_each(|id| kv.close_announcement(&id.to_string()))).await.unwrap();
+        store.update(|kv| kv.close_announcement("1")).await.unwrap();
+        let closed = store.load().await.unwrap().closed_announcements;
+        assert_eq!((closed.len(), closed[0].as_str(), closed[MAX_CLOSED - 1].as_str()), (MAX_CLOSED, "2", "1"));
     }
 
     #[tokio::test]

@@ -10,6 +10,7 @@ use futures::channel::{mpsc::UnboundedSender, oneshot};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
 use image::RgbaImage;
+use neodlp_core::announcements::Announcement;
 use neodlp_core::detect::Detected;
 use neodlp_core::downloader::manager::{Paths, StartParams};
 use neodlp_core::downloader::repo::{DownloadRecord, DownloadState};
@@ -20,6 +21,7 @@ use neodlp_core::logic::library::View;
 use neodlp_core::logic::media::Media;
 use neodlp_core::preview::player::{Feed, Player, PreviewError};
 use neodlp_core::settings::Settings;
+use neodlp_core::sponsored::{Event, Placement, Slot};
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
 use neodlp_core::updater::Release;
 use neodlp_core::updater::install::Next;
@@ -51,6 +53,10 @@ pub struct FakeBackend {
     pub registering: RefCell<Result<(), String>>,
     pub thumbnail: RefCell<Result<RgbaImage, String>>,
     pub metadata: RefCell<Result<Media, String>>,
+    pub announcements: RefCell<Result<Vec<Announcement>, String>>,
+    pub sponsored: RefCell<Result<Vec<Placement>, String>>,
+    pub activity: RefCell<Result<String, String>>,
+    pub connected: Cell<bool>,
     /// Whether a preview can be opened.
     pub previewing: RefCell<Result<(), PreviewError>>,
     /// Of the players so far, to show things with.
@@ -95,6 +101,10 @@ impl FakeBackend {
             registering: RefCell::new(Ok(())),
             thumbnail: RefCell::new(Ok(RgbaImage::new(16, 9))),
             metadata: RefCell::new(Ok(Media::default())),
+            announcements: RefCell::new(Ok(Vec::new())),
+            sponsored: RefCell::new(Ok(Vec::new())),
+            activity: RefCell::new(Err("offline".into())),
+            connected: Cell::new(true),
             previewing: RefCell::new(Ok(())),
             feeds: RefCell::default(),
             played: Arc::default(),
@@ -236,8 +246,13 @@ impl Backend for FakeBackend {
             .as_ref()
             .map(|l| l.kv.clone())
             .unwrap_or_default();
+        let accepted = kv.disclaimer_accepted;
         change(&mut kv);
-        if kv.completed_view == View::default() {
+        if kv.disclaimer_accepted != accepted {
+            self.called("update_kv disclaimer");
+        } else if !kv.closed_announcements.is_empty() {
+            self.called(format!("update_kv closed={:?}", kv.closed_announcements));
+        } else if kv.completed_view == View::default() {
             self.called(format!(
                 "update_kv checked={} registered={:?}",
                 kv.ytdlp_update_last_check.is_some(),
@@ -351,6 +366,30 @@ impl Backend for FakeBackend {
     fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>> {
         self.called(format!("thumbnail {url}"));
         after(self.hold_thumbnail.take(), self.thumbnail.borrow().clone())
+    }
+
+    fn announcements(&self) -> Reply<Result<Vec<Announcement>, String>> {
+        self.called("announcements");
+        ready(self.announcements.borrow().clone()).boxed()
+    }
+
+    fn sponsored(&self) -> Reply<Result<Vec<Placement>, String>> {
+        self.called("sponsored");
+        ready(self.sponsored.borrow().clone()).boxed()
+    }
+
+    /// Asked for all the time, so it isn't among the calls.
+    fn is_connected(&self) -> Reply<bool> {
+        ready(self.connected.get()).boxed()
+    }
+
+    fn report_activity(&self, last: Option<&str>) -> Reply<Result<String, String>> {
+        self.called(format!("report_activity {last:?}"));
+        ready(self.activity.borrow().clone()).boxed()
+    }
+
+    fn report_sponsored(&self, id: &str, slot: Slot, event: Event) {
+        self.called(format!("report_sponsored {id} {slot:?} {event:?}"));
     }
 
     fn fetch_metadata(&self, url: &str) -> Reply<Result<Media, String>> {
@@ -540,11 +579,11 @@ pub fn open_window_with(
     Rc<FakeBackend>,
     &mut VisualTestContext,
 ) {
-    open_window_on(Platform::Linux, backend, cx)
+    open_window_in(Environment::test(), backend, cx)
 }
 
-pub fn open_window_on(
-    platform: Platform,
+pub fn open_window_in(
+    environment: Environment,
     backend: Rc<FakeBackend>,
     cx: &mut TestAppContext,
 ) -> (
@@ -554,10 +593,6 @@ pub fn open_window_on(
     &mut VisualTestContext,
 ) {
     let app = cx.update(|cx| {
-        let environment = Environment {
-            platform,
-            ..Environment::test()
-        };
         let app = AppState::install(backend.clone(), environment, cx);
         crate::theme::install(cx);
         crate::window::bind_keys(cx);
@@ -639,15 +674,25 @@ pub fn open_settings(
     tab: AppTab,
     cx: &mut TestAppContext,
 ) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
+    open_settings_in(Environment::test(), settings, tab, cx)
+}
+
+pub fn open_settings_in(
+    environment: Environment,
+    settings: Settings,
+    tab: AppTab,
+    cx: &mut TestAppContext,
+) -> (AppState, Rc<FakeBackend>, &mut VisualTestContext) {
     let backend = FakeBackend::new(Loaded {
         settings: settings.clone(),
+        kv: accepted(),
         ..Default::default()
     });
-    let (_, app, backend, cx) = open_window_with(backend, cx);
+    let (_, app, backend, cx) = open_window_in(environment, backend, cx);
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(2000.)));
     cx.update(|_, cx| {
         app.settings.update(cx, |state, cx| {
-            state.set_loaded(settings, false, KvPairs::default());
+            state.set_loaded(settings, false, accepted());
             cx.notify();
         });
         crate::pages::settings::state::show(|view| view.app_tab = tab, cx);
@@ -658,6 +703,14 @@ pub fn open_settings(
     });
     settle(cx);
     (app, backend, cx)
+}
+
+/// Without the dialog of the first start.
+pub fn accepted() -> KvPairs {
+    KvPairs {
+        disclaimer_accepted: true,
+        ..Default::default()
+    }
 }
 
 pub fn click(id: &'static str, cx: &mut VisualTestContext) {

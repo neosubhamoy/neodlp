@@ -52,6 +52,8 @@ pub struct Settings {
     pub preview_format: String,
     /// Whether starting a download leads to the queue.
     pub open_queue_on_start: bool,
+    /// One choice for both, see `sponsored.rs` and `activity.rs`.
+    pub telemetry_and_sponsored_content: bool,
 }
 
 /// On Linux an update asks for the password, except under Flatpak, which has a copy of its own.
@@ -75,6 +77,7 @@ impl Default for Settings {
             websocket_port: 53511,
             preview_format: "best".into(),
             open_queue_on_start: true,
+            telemetry_and_sponsored_content: true,
         }
     }
 }
@@ -128,6 +131,7 @@ mod tests {
         // Newer than the Tauri app.
         expected["preview_format"] = "best".into();
         expected["open_queue_on_start"] = true.into();
+        expected["telemetry_and_sponsored_content"] = true.into();
         assert_eq!(to_value(Settings::default()).unwrap(), expected);
     }
 

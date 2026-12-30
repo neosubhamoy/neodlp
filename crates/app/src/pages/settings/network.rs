@@ -3,10 +3,12 @@ use super::rows::{choices, enabled, panel, section, setting_row, settings, statu
 use crate::settings::save_and_tell;
 use crate::ui::button::Button;
 use crate::ui::theme::UiTheme;
+use crate::widgets::sponsored;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Subscription, Window};
 use neodlp_core::logic::format::speed;
 use neodlp_core::logic::validate::{RATE_LIMIT, proxy_url};
+use neodlp_core::sponsored::Slot;
 
 pub struct Network {
     proxy: Entity<FormField>,
@@ -116,7 +118,8 @@ impl Render for Network {
         } else {
             "IPv6"
         };
-        panel(
+        let sponsored = sponsored::card_for(Slot::Proxy, cx);
+        let sections = panel(
             [
                 section(
                     "Proxy",
@@ -219,6 +222,7 @@ impl Render for Network {
                 )),
             ],
             cx,
-        )
+        );
+        sponsored::above(sponsored, sections, cx)
     }
 }

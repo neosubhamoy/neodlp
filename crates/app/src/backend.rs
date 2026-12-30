@@ -7,6 +7,8 @@ use futures::channel::mpsc::UnboundedSender;
 use futures::future::BoxFuture;
 use gpui_kit::App;
 use image::RgbaImage;
+use neodlp_core::activity::Activity;
+use neodlp_core::announcements::{Announcement, Announcements};
 use neodlp_core::app::Core;
 use neodlp_core::detect::Detected;
 use neodlp_core::downloader::files::move_partial;
@@ -18,9 +20,11 @@ use neodlp_core::kv::KvPairs;
 use neodlp_core::links::{self, Browser};
 use neodlp_core::logic::media::Media;
 use neodlp_core::logic::startup::{download_paths, partial_dir};
+use neodlp_core::network;
 use neodlp_core::paths::AppPaths;
 use neodlp_core::preview::player::{Player, PreviewError};
 use neodlp_core::settings::Settings;
+use neodlp_core::sponsored::{Event, Placement, Slot, Sponsored};
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
 use neodlp_core::updater::install::Next;
 use neodlp_core::updater::manifest::Package;
@@ -97,6 +101,16 @@ pub trait Backend: 'static {
     fn open_in(&self, browser: Browser, url: &str) -> Reply<Result<(), String>>;
     /// Downloads a picture, or reads it from the cache.
     fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>>;
+    /// Asks the website for announcements.
+    fn announcements(&self) -> Reply<Result<Vec<Announcement>, String>>;
+    /// Asks the website for sponsored content.
+    fn sponsored(&self) -> Reply<Result<Vec<Placement>, String>>;
+    /// Counts that a placement was shown or clicked.
+    fn report_sponsored(&self, id: &str, slot: Slot, event: Event);
+    /// Lets the website count this app, which was counted `last` on that day. Returns the new day.
+    fn report_activity(&self, last: Option<&str>) -> Reply<Result<String, String>>;
+    /// Whether the computer is connected to a network.
+    fn is_connected(&self) -> Reply<bool>;
     /// Looks up what a URL has to offer. The answer to a cancelled one is of no use.
     fn fetch_metadata(&self, url: &str) -> Reply<Result<Media, String>>;
     fn cancel_metadata_fetch(&self);
@@ -134,6 +148,9 @@ pub struct CoreBackend {
     runtime: Handle,
     downloads_dir: PathBuf,
     thumbnails: Thumbnails,
+    announcements: Announcements,
+    sponsored: Sponsored,
+    activity: Activity,
     updater: Arc<Updater>,
 }
 
@@ -144,6 +161,9 @@ impl CoreBackend {
             runtime,
             downloads_dir: paths.downloads_dir.clone(),
             thumbnails: Thumbnails::new(&paths.cache_dir),
+            announcements: Announcements::default(),
+            sponsored: Sponsored::default(),
+            activity: Activity::default(),
             updater: Arc::new(Updater::new(package)),
         }
     }
@@ -321,6 +341,34 @@ impl Backend for CoreBackend {
     fn thumbnail(&self, url: &str) -> Reply<Result<RgbaImage, String>> {
         let (thumbnails, url) = (self.thumbnails.clone(), url.to_owned());
         self.run(async move { thumbnails.get(&url).await })
+    }
+
+    fn announcements(&self) -> Reply<Result<Vec<Announcement>, String>> {
+        let announcements = self.announcements.clone();
+        self.run(async move { announcements.fetch().await })
+    }
+
+    fn sponsored(&self) -> Reply<Result<Vec<Placement>, String>> {
+        let sponsored = self.sponsored.clone();
+        self.run(async move { sponsored.fetch().await })
+    }
+
+    fn report_sponsored(&self, id: &str, slot: Slot, event: Event) {
+        let (sponsored, id) = (self.sponsored.clone(), id.to_owned());
+        self.runtime.spawn(async move {
+            if let Err(e) = sponsored.report(&id, slot, event).await {
+                log::debug!("Could not count sponsored content: {e}");
+            }
+        });
+    }
+
+    fn is_connected(&self) -> Reply<bool> {
+        self.run(async { network::is_connected() })
+    }
+
+    fn report_activity(&self, last: Option<&str>) -> Reply<Result<String, String>> {
+        let (activity, last) = (self.activity.clone(), last.map(str::to_owned));
+        self.run(async move { activity.report(last.as_deref()).await })
     }
 
     fn fetch_metadata(&self, url: &str) -> Reply<Result<Media, String>> {

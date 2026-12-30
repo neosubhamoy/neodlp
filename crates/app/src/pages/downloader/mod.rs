@@ -13,7 +13,9 @@ pub mod video;
 use super::{WIDE, container_width};
 use crate::state::AppState;
 use crate::ui::theme::{UiTheme, primitives::text};
+use crate::widgets::announcement;
 use crate::widgets::split::Split;
+use crate::widgets::sponsored;
 use bottom_bar::BottomBar;
 use gpui_icons::{LucideIcon, lucide};
 use gpui_kit::prelude::*;
@@ -22,6 +24,7 @@ use gpui_kit::{
     Subscription, TestSupportExt as _, Window, div, linear_color_stop, linear_gradient, px,
 };
 use neodlp_core::logic::media::MediaKind;
+use neodlp_core::sponsored::Slot;
 use search::SearchCard;
 use state::{Downloader, Found};
 use std::rc::Rc;
@@ -29,6 +32,11 @@ use std::rc::Rc;
 /// About as high as a playlist's video is with the space below it. Scrolling needs to know how much
 /// there is of what wasn't shown yet.
 const VIDEO_HEIGHT: Pixels = px(91.);
+
+/// The bars at the top, the search and the space around it.
+const ABOVE_BANNER: Pixels = px(240.);
+/// About as high as an announcement is with the space below it.
+const NEWS: Pixels = px(120.);
 
 pub struct DownloaderPage {
     downloader: Entity<Downloader>,
@@ -106,6 +114,17 @@ impl Render for DownloaderPage {
             .shown
             .as_ref()
             .map(|found| self.panels(found, window, cx));
+        let news = match &panels {
+            Some(_) => None,
+            None => announcement::latest(cx),
+        };
+        let sponsored = match &panels {
+            Some(_) => None,
+            None => {
+                let news = if news.is_some() { NEWS } else { px(0.) };
+                sponsored::banner(Slot::Downloader, banner_height(window) - news, cx)
+            }
+        };
         let theme = UiTheme::read(cx);
         let page = div()
             .id("downloader-page")
@@ -115,13 +134,23 @@ impl Render for DownloaderPage {
                 div()
                     .mx_auto()
                     .w_full()
+                    .min_h_full()
                     .max_w(container_width(window))
                     .p(theme.space(4.))
                     .flex()
                     .flex_col()
                     .gap(theme.space(4.))
                     .child(self.search.clone())
-                    .children(panels),
+                    .children(panels)
+                    .children(news)
+                    .children(sponsored.map(|banner| {
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(banner)
+                    })),
             );
         div()
             .relative()
@@ -153,6 +182,11 @@ fn columns(window: &Window) -> u16 {
     } else {
         2
     }
+}
+
+/// What is left for a banner below the search.
+fn banner_height(window: &Window) -> Pixels {
+    window.viewport_size().height - ABOVE_BANNER
 }
 
 /// How high the panels get at most.

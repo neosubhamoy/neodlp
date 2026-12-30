@@ -1,5 +1,6 @@
 use super::rows::{Set, panel, section, select, settings, status, switch, watch};
 use crate::settings::save;
+use crate::state::AppState;
 use crate::ui::select::{Select, SelectState};
 use crate::ui::slider::Slider;
 use crate::ui::theme::UiTheme;
@@ -49,6 +50,24 @@ fn general(preview_format: &Entity<SelectState>, cx: &App) -> Div {
     let values = settings(cx);
     let downloads = &values.downloads;
     let (parallel, retries) = (downloads.max_parallel_downloads, downloads.max_retries);
+    // Under Flatpak there is neither.
+    let telemetry = (!AppState::get(cx).environment.flatpak).then(|| {
+        section(
+            "Telemetry and Sponsored Content",
+            "Show sponsored content at a few places in the app and count active users, which helps \
+             to keep NeoDLP free. Only the numbers of views, clicks and users are stored, nothing \
+             about you",
+            cx,
+        )
+        .child(switch(
+            "telemetry-and-sponsored-content",
+            "Telemetry and Sponsored Content",
+            values.telemetry_and_sponsored_content,
+            false,
+            |s, on| s.telemetry_and_sponsored_content = on,
+            cx,
+        ))
+    });
     panel(
         [
             section(
@@ -138,6 +157,10 @@ fn general(preview_format: &Entity<SelectState>, cx: &App) -> Div {
                 |s, on| s.open_queue_on_start = on,
                 cx,
             )),
+        ]
+        .into_iter()
+        .chain(telemetry)
+        .chain([
             section(
                 "Quit on Close",
                 "Wheather to quit the app when the main window is closed, if disabled the app will \
@@ -168,7 +191,7 @@ fn general(preview_format: &Entity<SelectState>, cx: &App) -> Div {
                 |s, on| s.downloads.use_aria2 = on,
                 cx,
             )),
-        ],
+        ]),
         cx,
     )
 }

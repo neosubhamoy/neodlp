@@ -45,6 +45,7 @@ use neodlp_app::widgets::choice_card::ChoiceCard;
 use neodlp_app::widgets::number_input::NumberInput;
 use neodlp_app::widgets::pagination_bar::pagination_bar;
 use neodlp_app::widgets::sliding_button::SlidingButton;
+use neodlp_core::announcements::Announcement;
 use neodlp_core::detect::Detected;
 use neodlp_core::downloader::manager::{Paths, StartParams};
 use neodlp_core::integrations::Integration;
@@ -54,6 +55,7 @@ use neodlp_core::logic::media::{Format, Media};
 use neodlp_core::logic::paginate::Page;
 use neodlp_core::preview::player::{Player, PreviewError};
 use neodlp_core::settings::{ColorScheme, Settings, Theme};
+use neodlp_core::sponsored::{Event, Placement, Slot};
 use neodlp_core::tools::ytdlp::{Platform, UpdateOutcome};
 use neodlp_core::updater::Release;
 use neodlp_core::updater::install::Next;
@@ -113,6 +115,19 @@ impl Backend for Pictures {
     fn load(&self) -> Reply<Result<Loaded, String>> {
         unimplemented!()
     }
+    fn announcements(&self) -> Reply<Result<Vec<Announcement>, String>> {
+        Box::pin(std::future::ready(Ok(Vec::new())))
+    }
+    fn sponsored(&self) -> Reply<Result<Vec<Placement>, String>> {
+        Box::pin(std::future::ready(Ok(Vec::new())))
+    }
+    fn is_connected(&self) -> Reply<bool> {
+        Box::pin(std::future::ready(true))
+    }
+    fn report_activity(&self, _: Option<&str>) -> Reply<Result<String, String>> {
+        Box::pin(std::future::ready(Err("The gallery isn't counted".into())))
+    }
+    fn report_sponsored(&self, _: &str, _: Slot, _: Event) {}
     fn fetch_metadata(&self, _: &str) -> Reply<Result<Media, String>> {
         unimplemented!()
     }

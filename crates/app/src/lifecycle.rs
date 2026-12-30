@@ -2,6 +2,7 @@
 //! keeps running until the user quits.
 
 use crate::backend::Loaded;
+use crate::connection;
 use crate::state::{AppState, Page, ToastKind};
 use crate::window::{self, MainWindow};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -94,6 +95,7 @@ pub fn start(hidden: bool, cx: &mut App) {
     if !hidden {
         show_window(cx);
     }
+    connection::watch(cx);
     let launch = AppState::get(cx).backend.launch();
     cx.spawn(async move |cx| {
         futures::join!(launch, load(cx));
@@ -358,7 +360,7 @@ fn plan(app: &AppState, loaded: &Loaded) -> StartupPlan {
     })
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_millis() as i64)
@@ -562,7 +564,7 @@ fn set_updating(app: &AppState, updating: bool, cx: &mut App) {
     });
 }
 
-async fn save_kv(
+pub async fn save_kv(
     app: &AppState,
     change: impl FnOnce(&mut KvPairs) + Send + 'static,
     cx: &mut AsyncApp,
@@ -601,6 +603,7 @@ mod tests {
             kv: KvPairs {
                 linux_registered_version: Some("1.0.0".into()),
                 ytdlp_update_last_check: Some(i64::MAX / 2),
+                disclaimer_accepted: true,
                 ..Default::default()
             },
             ..Default::default()
@@ -653,7 +656,10 @@ mod tests {
                 "load",
                 "set_download_dir \"\"",
                 "ytdlp_version",
-                "find_app_update 1.0.0"
+                "find_app_update 1.0.0",
+                "announcements",
+                "sponsored",
+                "report_activity None"
             ]
         );
         assert_eq!(cx.windows().len(), 1);

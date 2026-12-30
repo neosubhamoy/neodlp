@@ -30,6 +30,9 @@ pub struct SettingsState {
     pub values: Settings,
     pub uses_defaults: bool,
     pub kv: KvPairs,
+    loaded: bool,
+    /// Kept apart from `kv`, which another change that was saved before can still replace.
+    accepted: bool,
     saved: Settings,
     /// Not saved yet, oldest first.
     steps: VecDeque<Step>,
@@ -42,7 +45,30 @@ impl SettingsState {
         self.saved = values;
         self.uses_defaults = uses_defaults;
         self.kv = kv;
+        self.loaded = true;
         self.apply_steps();
+    }
+
+    /// Whether the user still has to see the disclaimer.
+    pub fn needs_disclaimer(&self) -> bool {
+        self.loaded && !self.accepted && !self.kv.disclaimer_accepted
+    }
+
+    /// Returns whether that is news, so that it has to be saved.
+    pub fn accept_disclaimer(&mut self) -> bool {
+        let news = self.needs_disclaimer();
+        self.accepted = true;
+        news
+    }
+
+    /// Whether the app may ask the website for what it shows.
+    pub fn may_ask_website(&self) -> bool {
+        self.loaded && !self.needs_disclaimer()
+    }
+
+    /// Whether sponsored content is shown and the app counts as an active user.
+    pub fn allows_telemetry(&self) -> bool {
+        self.may_ask_website() && self.values.telemetry_and_sponsored_content
     }
 
     /// Changes with every reset, which also discards what is typed but not saved.
@@ -256,7 +282,7 @@ mod tests {
         let (_, app, backend, cx) = open_window_with(backend, cx);
         cx.update(|_, cx| {
             app.settings.update(cx, |state, _| {
-                state.set_loaded(settings, false, KvPairs::default())
+                state.set_loaded(settings, false, crate::testing::accepted())
             })
         });
         (app, backend, cx)
@@ -380,7 +406,7 @@ mod tests {
                 "Settings reset successfully"
             );
         });
-        assert_eq!(backend.calls().last().unwrap(), "set_download_dir \"\"");
+        assert!(backend.calls().contains(&"set_download_dir \"\"".into()));
     }
 
     /// The settings may be gone although the extension's port could not be changed.

@@ -1,5 +1,6 @@
 use super::dependencies::{Dependency, GROUPS};
 use super::rows::{panel, section};
+use crate::frame::welcome::DISCLAIMER;
 use crate::frame::{HOMEPAGE, REPOSITORY};
 use crate::state::AppState;
 use crate::ui::avatar::Avatar;
@@ -395,18 +396,7 @@ impl Render for Info {
                                     .text_color(theme.colors.primary),
                             )
                             // The spaces make room for the icon.
-                            .child(
-                                "\u{2003}\u{2002}DISCLAIMER: NeoDLP facilitates downloading from \
-                                 various Online Platforms with different Policies and Terms of \
-                                 Use which Users must follow. We strictly do not promote any \
-                                 unauthorized downloading of copyrighted content. NeoDLP is only \
-                                 made for downloading content that the user holds the copyright \
-                                 to or has the authority for. Users must use the downloaded \
-                                 content wisely and solely at their own legal responsibility. \
-                                 The developer is not responsible for any action taken by the \
-                                 user, and takes zero direct or indirect liability for that \
-                                 matter.",
-                            ),
+                            .child(format!("\u{2003}\u{2002}DISCLAIMER: {DISCLAIMER}")),
                     )
                     .child(
                         buttons()
