@@ -47,13 +47,18 @@ npm run dev                          # http://localhost:4321/admin
 
 To try the app with it, build that with `NEODLP_TEST_WEBSITE=http://localhost:4321`.
 
-For the real website, do this once. `npx cf d1 list` shows the id of the database after the first deployment:
+For the real website, do this once. The database, the cache and the bucket must exist before the first deployment; the ids of the first two belong in `cloudflare.config.ts`:
 
 ```shell
-npm run deploy -- --secrets-file <file with BETTER_AUTH_SECRET=...>
+npx cf d1 create --name neodlp-website
+npx cf kv namespaces create --title neodlp-website-cache
+npx cf r2 buckets create --name neodlp-website-images
 npm run db:remote -- <database id>
+npm run deploy -- --secrets-file <file with BETTER_AUTH_SECRET=...>
 npm run admin -- you@example.com <database id>
 ```
+
+Previews of other branches use the same database, cache and bucket, so a change in their dashboard is real. They don't get the secret by themselves: add `BETTER_AUTH_SECRET` to the preview in Cloudflare's dashboard to log in there.
 
 After changing `migrations/`, run `npm run db:remote` again. Whoever has a login may change everything: there is no sign-up, admins add each other in the dashboard. `npm run admin` also turns two-factor authentication off, for the case that nobody can log in anymore. A new `BETTER_AUTH_SECRET` makes everyone set it up again.
 
