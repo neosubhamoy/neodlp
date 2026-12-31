@@ -175,11 +175,25 @@ pub fn call(command: &mut Command) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err(format!("{:?} failed: {status}", command.get_program())) }
 }
 
+/// Makes the app report another version than its own, see `app_version` in `neodlp-core`.
+const TEST_VERSION: &str = "NEODLP_TEST_VERSION";
+
+/// Builds the programs for the packages. They have to agree with their package about the version, or
+/// the app takes itself for the one that it has replaced.
+fn build_programs(target: Target, version: Option<&str>) -> Command {
+    let mut cargo = release_build(target, "build");
+    cargo.args(["-p", "neodlp-app", "-p", "neodlp-msghost"]);
+    if let Some(version) = version {
+        cargo.env(TEST_VERSION, version);
+    }
+    cargo
+}
+
 /// `cargo` for building what users get.
 pub fn release_build(target: Target, action: &str) -> Command {
     let mut cargo = Command::new("cargo");
     // Another key and other servers, see `updater/mod.rs` and `website.rs`.
-    for name in ["NEODLP_TEST_MANIFEST", "NEODLP_TEST_KEY", "NEODLP_TEST_WEBSITE"] {
+    for name in ["NEODLP_TEST_MANIFEST", "NEODLP_TEST_KEY", "NEODLP_TEST_WEBSITE", TEST_VERSION] {
         cargo.env_remove(name);
     }
     cargo.current_dir(root()).args([action, "--release", "--locked", "--target", &target.triple()]);
@@ -198,8 +212,8 @@ pub fn release_build(target: Target, action: &str) -> Command {
 
 /// Makes all packages for a target and returns them. `version` replaces the app's own one in them.
 pub fn run(target: Target, version: Option<&str>) -> Result<Vec<PathBuf>, String> {
+    call(&mut build_programs(target, version))?;
     let version = version.map_or_else(app_version, |version| Ok(version.into()))?;
-    call(release_build(target, "build").args(["-p", "neodlp-app", "-p", "neodlp-msghost"]))?;
 
     let built = build_output().join(target.triple()).join("release");
     let staged = build_output().join("package").join(target.name());
@@ -280,6 +294,16 @@ mod tests {
 
     fn target(name: &str) -> Target {
         Target::parse(name).unwrap()
+    }
+
+    #[test]
+    fn only_test_builds_report_another_version() {
+        for version in [None, Some("1.0.0")] {
+            let cargo = build_programs(Target::host(), version);
+            let set = cargo.get_envs().find(|(name, _)| *name == TEST_VERSION).map(|(_, value)| value);
+            // Without one, it is also taken out of what this program was started with.
+            assert_eq!(set, Some(version.map(std::ffi::OsStr::new)));
+        }
     }
 
     #[test]

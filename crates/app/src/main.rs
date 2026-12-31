@@ -66,7 +66,7 @@ fn main() {
             platform: Platform::current(),
             flatpak,
             appimage: std::env::var_os("APPIMAGE").is_some(),
-            version: env!("CARGO_PKG_VERSION"),
+            version: neodlp_core::app_version(),
         };
         AppState::install(Rc::new(backend), environment, cx);
         theme::install(cx);

@@ -31,5 +31,17 @@ pub mod websocket;
 
 /// All parts of the app are released together with the same version.
 pub fn app_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    TEST_VERSION.unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+/// The upgrade tests need an app that is newer than the one they replace. Only
+/// `cargo xtask bundle <target> <version>` sets it.
+const TEST_VERSION: Option<&str> = option_env!("NEODLP_TEST_VERSION");
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_version_is_that_of_the_package() {
+        assert_eq!(super::app_version(), env!("CARGO_PKG_VERSION"));
+    }
 }
