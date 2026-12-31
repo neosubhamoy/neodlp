@@ -103,35 +103,45 @@ fn package_check(update: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts the downloaded programs and the plugins where the app looks for them, then runs it.
+/// Copies a file or a folder, except for what is already there.
+fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    let error = |e: std::io::Error| format!("{}: {e}", from.display());
+    if from.is_dir() {
+        std::fs::create_dir_all(to).map_err(error)?;
+        for entry in std::fs::read_dir(from).map_err(error)?.flatten() {
+            copy(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+    let changed = |path: &Path| path.metadata().and_then(|file| file.modified()).ok();
+    if to.exists() && changed(to) >= changed(from) {
+        return Ok(());
+    }
+    // A program that is running can be removed, but not written to.
+    let _ = std::fs::remove_file(to);
+    std::fs::copy(from, to).map(drop).map_err(error)
+}
+
+/// Puts the downloaded programs and the app's other files where the app looks for them, then runs it.
 fn dev(arguments: &[&str]) -> Result<(), String> {
     let target = Target::host();
     let output = target::build_output().join("debug");
     std::fs::create_dir_all(&output).map_err(|e| e.to_string())?;
-    let copy = |from: &Path, to: &Path| {
-        let newer = |path: &Path| path.metadata().and_then(|file| file.modified()).ok();
-        if newer(to) >= newer(from) && to.exists() {
-            return Ok(());
-        }
-        let _ = std::fs::remove_file(to);
-        std::fs::copy(from, to).map(drop).map_err(|e| format!("{}: {e}", from.display()))
-    };
     let ending = format!("-{}{}", target.triple(), target.exe());
-    let programs = std::fs::read_dir(target::binaries()).map_err(|e| e.to_string())?.flatten();
+    let programs = std::fs::read_dir(target::binaries())
+        .map_err(|_| "The programs are missing. Run `cargo xtask download` first")?
+        .flatten();
     for program in programs.map(|entry| entry.path()).filter(|path| path.is_file()) {
         let name = program.file_name().unwrap_or_default().to_string_lossy();
         if let Some(name) = name.strip_suffix(&ending) {
             copy(&program, &output.join(format!("{name}{}", target.exe())))?;
         }
     }
-    copy(&target::assets().join("resources/pot/neodlp-pot.js"), &output.join("neodlp-pot.js"))?;
-    // On macOS the app also looks for a library from Homebrew.
-    if target.os == Os::Windows {
-        for (download, library) in [("libmpv", "libmpv-2.dll"), ("vulkan", "vulkan-1.dll")] {
-            let from = download::libraries(target, download).join(library);
-            if from.exists() {
-                copy(&from, &output.join(library))?;
-            }
+    // On macOS the app also looks for mpv's library from Homebrew.
+    for (from, name) in bundle::resources(target, &output) {
+        // The native-messaging host is built there, and the libraries may not be downloaded.
+        if !from.starts_with(&output) && from.exists() {
+            copy(&from, &output.join(name))?;
         }
     }
     let mut cargo = Command::new("cargo");
@@ -140,4 +150,29 @@ fn dev(arguments: &[&str]) -> Result<(), String> {
     let mut cargo = Command::new("cargo");
     cargo.current_dir(target::root());
     bundle::call(cargo.args(["run", "-p", "neodlp-app", "--"]).args(arguments))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_are_copied_and_only_older_files_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        std::fs::create_dir_all(from.join("a/b")).unwrap();
+        std::fs::write(from.join("a/b/plugin.py"), "1").unwrap();
+        copy(&from, &to).unwrap();
+        let copied = to.join("a/b/plugin.py");
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "1");
+
+        std::fs::write(&copied, "mine").unwrap();
+        copy(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "mine");
+
+        let file = std::fs::File::options().write(true).open(&copied).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH).unwrap();
+        copy(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "1");
+    }
 }

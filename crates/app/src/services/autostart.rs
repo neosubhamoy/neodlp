@@ -52,10 +52,10 @@ mod tests {
     #[test]
     fn every_entry_has_the_argument() {
         for entry in [
-            include_str!("../../../../src-tauri/resources/autostart/linux/autostart.desktop"),
-            include_str!("../../../../src-tauri/resources/autostart/macos/autostart.plist"),
-            include_str!("../../../../src-tauri/installer/windows/nsis/hooks.nsi"),
-            include_str!("../../../../src-tauri/installer/windows/wix/reg-fragment.wxs"),
+            include_str!("../../../../packaging/autostart/linux/autostart.desktop"),
+            include_str!("../../../../packaging/autostart/macos/autostart.plist"),
+            include_str!("../../../../packaging/installer/windows/nsis/hooks.nsi"),
+            include_str!("../../../../packaging/installer/windows/wix/reg-fragment.wxs"),
         ] {
             assert!(
                 entry.contains("--hidden") && entry.contains(AUTOSTART),

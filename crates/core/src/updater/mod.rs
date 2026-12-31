@@ -1,5 +1,5 @@
 //! Updates of the app itself: finds a newer release, downloads it, checks its signature and starts
-//! installing it. On Linux it only finds one. For the GPUI app; the Tauri app has its own.
+//! installing it. On Linux it only finds one.
 
 pub mod install;
 pub mod manifest;

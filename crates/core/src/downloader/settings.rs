@@ -1,4 +1,4 @@
-//! The subset of app settings that influences yt-dlp arguments (`Settings` in `src/types/settings.ts`).
+//! The subset of app settings that influences yt-dlp arguments.
 
 use crate::stored::from_stored;
 use serde::{Deserialize, Serialize};

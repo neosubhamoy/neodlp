@@ -1,5 +1,4 @@
-//! The yt-dlp version check and self-update. Replaces `src/hooks/use-ytdlp-updater.ts` and the
-//! version check in `src/App.tsx`.
+//! The yt-dlp version check and self-update.
 
 use super::{run_to_end, ToolEvents, ToolRunner};
 use crate::downloader::manager::LogLevel;

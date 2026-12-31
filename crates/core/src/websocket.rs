@@ -14,8 +14,6 @@ use tokio::{
     time::sleep,
 };
 
-pub const WEBSOCKET_STATE_EVENT: &str = "websocket://state";
-
 /// Binding right after a stop can briefly fail while the OS releases the port.
 const BIND_ATTEMPTS: u32 = 6;
 const BIND_RETRY_DELAY: Duration = Duration::from_millis(250);
@@ -390,12 +388,5 @@ mod tests {
         let seen = s.host.statuses.lock().unwrap().clone();
         assert_eq!(seen.last(), Some(&stopped));
         assert!(seen.contains(&started));
-    }
-
-    #[test]
-    fn the_event_name_is_a_valid_tauri_event_name() {
-        assert!(WEBSOCKET_STATE_EVENT
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-/:_".contains(c)));
     }
 }

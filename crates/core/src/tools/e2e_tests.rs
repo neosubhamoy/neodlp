@@ -1,5 +1,5 @@
 //! End-to-end checks of the helper tools against the real bundled binaries. Opt-in, because they
-//! need the binaries `npm run download` fetches:
+//! need the binaries `cargo xtask download` fetches:
 //!
 //!     cargo test --lib tools::e2e -- --ignored --nocapture
 
@@ -33,7 +33,7 @@ fn sidecar_dir() -> tempfile::TempDir {
     for name in ["deno", "yt-dlp"] {
         let source = bundled(name);
         std::fs::copy(&source, sidecar_path(dir.path(), name))
-            .unwrap_or_else(|e| panic!("{}: {e}; run `npm run download`", source.display()));
+            .unwrap_or_else(|e| panic!("{}: {e}; run `cargo xtask download`", source.display()));
     }
     dir
 }
@@ -65,7 +65,7 @@ async fn eventually(what: &str, secs: u64, mut check: impl FnMut() -> bool) {
 }
 
 #[tokio::test]
-#[ignore = "needs the binaries from `npm run download`"]
+#[ignore = "needs the binaries from `cargo xtask download`"]
 async fn runs_the_real_pot_server_and_reads_the_real_ytdlp_version() {
     let sidecars = sidecar_dir();
     let exe_dir = sidecars.path().to_path_buf();
@@ -93,7 +93,7 @@ async fn runs_the_real_pot_server_and_reads_the_real_ytdlp_version() {
 
     // PO-token server: start, wait until it announces itself and listens, then stop
     let port = free_port();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/resources/pot").join(SCRIPT);
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/pot").join(SCRIPT);
     let pot = PotServer::new(runner, events.clone(), script);
     // A failed assertion must not leave the server running (it would also hang the test runtime).
     let _stop_on_drop = StopOnDrop(pot.clone());

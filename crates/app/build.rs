@@ -5,7 +5,7 @@ fn main() {
         Ok("macos") => println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks"),
         // The manifest comes from GPUI, which looks for the icon of its windows under this number.
         Ok("windows") => {
-            let icon = "../../src-tauri/icons/icon.ico";
+            let icon = "../../packaging/icons/icon.ico";
             println!("cargo:rerun-if-changed={icon}");
             tauri_winres::WindowsResource::new()
                 .set_icon_with_id(icon, "1")

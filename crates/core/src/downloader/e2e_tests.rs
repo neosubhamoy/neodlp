@@ -3,7 +3,7 @@
 //!
 //!     cargo test --lib e2e -- --ignored --nocapture
 //!
-//! Set `NEODLP_YTDLP` to use a different yt-dlp than the one `npm run download` fetched.
+//! Set `NEODLP_YTDLP` to use a different yt-dlp than the one `cargo xtask download` fetched.
 
 use super::manager::{
     Events, LogLevel, Manager, Paths, ProgressEvent, Runner, Spawned, StartParams,
@@ -113,7 +113,7 @@ fn ytdlp_binary() -> PathBuf {
     let path = std::env::var_os("NEODLP_YTDLP")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::sidecar::testing::bundled("yt-dlp"));
-    assert!(path.exists(), "{} not found; run `npm run download`", path.display());
+    assert!(path.exists(), "{} not found; run `cargo xtask download`", path.display());
     path
 }
 

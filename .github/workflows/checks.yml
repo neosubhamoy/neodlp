@@ -13,9 +13,6 @@ on:
       - 'extension/**'
       - 'website/**'
       - 'flatpak/**'
-      - 'src-tauri/icons/**'
-      - 'src-tauri/installer/**'
-      - 'src-tauri/resources/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.cargo/**'
@@ -113,12 +110,9 @@ jobs:
 
       - name: 🛠️ Rust cache
         uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './ -> src-tauri/target'
 
-      # The Tauri app is left out: it needs the built frontend and every bundled binary.
       - name: 🧪 Test
-        run: cargo test --locked -p neodlp-core -p neodlp-msghost -p neodlp-app
+        run: cargo test --locked --workspace
 
       - name: 🧪 Test xtask
         run: cargo test --locked --manifest-path xtask/Cargo.toml
@@ -130,7 +124,7 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p neodlp-app
-          APP=src-tauri/target/debug/neodlp-app
+          APP=target/debug/neodlp-app
           "$APP" > app.log 2>&1 &
           FIRST=$!
           sleep 10
@@ -168,12 +162,12 @@ jobs:
         run: |
           npm ci --ignore-scripts
           node build.mjs
-          git diff --exit-code --stat --text -- ../src-tauri/resources/pot || { echo "::error::Run 'npm run build' in pot-server and commit the result"; exit 1; }
+          git diff --exit-code --stat --text -- ../packaging/pot || { echo "::error::Run 'npm run build' in pot-server and commit the result"; exit 1; }
 
       - name: 🧪 Test
         run: |
           (cd .. && cargo xtask download linux-x64 deno)
-          mkdir bin && cp ../src-tauri/binaries/deno-x86_64-unknown-linux-gnu bin/deno
+          mkdir bin && cp ../binaries/deno-x86_64-unknown-linux-gnu bin/deno
           PATH="$PWD/bin:$PATH" npm test
 
   packages:
@@ -211,7 +205,6 @@ jobs:
       - name: 🛠️ Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: './ -> src-tauri/target'
           key: packages
           cache-on-failure: true
 
@@ -227,7 +220,7 @@ jobs:
           cargo xtask test-key | tr -d '\r' > key.txt
           URL=http://127.0.0.1:8765
           mkdir out
-          find src-tauri/target/package/*/bundle -maxdepth 2 -type f \
+          find target/package/*/bundle -maxdepth 2 -type f \
             \( -name '*.deb' -o -name '*.rpm' -o -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.app.tar.gz' \) \
             -exec cp {} out/ \;
           TAURI_SIGNING_PRIVATE_KEY=$(sed -n 1p key.txt) cargo xtask release out v1.0.0 $URL

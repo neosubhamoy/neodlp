@@ -1,8 +1,7 @@
 //! Orchestrates downloads: metadata fetch, queueing under the parallel limit, spawning yt-dlp,
 //! turning its output into persisted state and UI events, and pause / resume / cancel.
 //!
-//! This replaces `useDownloader` in `src/hooks/use-downloader.ts`. All process and UI access goes
-//! through the [`Runner`] and [`Events`] traits so the whole flow is testable without yt-dlp.
+//! All process and UI access goes through the [`Runner`] and [`Events`] traits so the whole flow is testable without yt-dlp.
 
 use super::args::{
     build_download_args, build_metadata_args, playlist_selection, ArgsContext, DownloadRequest,
@@ -2057,7 +2056,7 @@ mod tests {
 
     #[tokio::test]
     async fn queued_downloads_wait_until_the_download_folders_are_known() {
-        // The app starts the queue at launch, before the webview has resolved the folders.
+        // The app starts the queue at launch, before the folders are known.
         let h = unconfigured_harness(1).await;
         seed_row(&h, "q1", "queued", Some(0)).await;
         h.runner.add_metadata("https://x/q1", video_json("q1", "q1"));

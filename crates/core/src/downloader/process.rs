@@ -1,8 +1,7 @@
 //! Spawning child processes (yt-dlp & friends) and streaming their output.
 //!
-//! Output is read as raw bytes and decoded lossily. `tauri-plugin-shell` decodes every line with a
-//! strict `String::from_utf8`, which is what produced "invalid utf-8 sequence of N bytes" whenever a
-//! tool emitted a non-UTF-8 title or path.
+//! Output is read as raw bytes and decoded lossily. A strict `String::from_utf8` fails with
+//! "invalid utf-8 sequence of N bytes" whenever a tool emits a non-UTF-8 title or path.
 
 use std::io;
 use std::process::Stdio;

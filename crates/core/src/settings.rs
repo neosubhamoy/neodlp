@@ -104,7 +104,7 @@ mod tests {
     use crate::stored::from_stored;
     use serde_json::{json, to_value};
 
-    /// Every key and default of the Tauri app. Changing one changes the app for existing users, whose
+    /// Every key and default of 0.4.6. Changing one changes the app for existing users, whose
     /// database only holds what they changed.
     #[test]
     fn the_defaults_are_those_of_earlier_versions() {
@@ -131,7 +131,7 @@ mod tests {
             "quit_on_close": false, "websocket_port": 53511
         }"#).unwrap();
         expected["ytdlp_auto_update"] = updates_ytdlp_by_default(Platform::current(), is_flatpak()).into();
-        // Newer than the Tauri app.
+        // Newer than 0.4.6.
         expected["preview_format"] = "best".into();
         expected["open_queue_on_start"] = true.into();
         expected["telemetry_and_sponsored_content"] = true.into();

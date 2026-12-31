@@ -40,57 +40,28 @@ Please note we have a [code of conduct](https://github.com/neosubhamoy/neodlp?ta
 ### Steps to send a pull request
 
 1. First find an isuue you would like to resolve. View the [open issues](https://github.com/neosubhamoy/neodlp/issues) tab. (comment on the issue to attract the attention of the maintainers and ask them that you would like to work on it) Once you get the approval you can start working...!!
-2. Make sure to install [Rust](https://www.rust-lang.org/tools/install), [Node.js](https://nodejs.org/en), [Git](https://git-scm.com/downloads) and [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform (OS) before proceeding.
+2. Make sure to install [Rust](https://www.rust-lang.org/tools/install) and [Git](https://git-scm.com/downloads) before proceeding (on Linux also the development files of `libxcb`, `libxkbcommon`, `libxkbcommon-x11` and `fontconfig`).
 3. Fork this repo in your GitHub account (click on the 'fork' button on the top right corner of the repo)
 4. Clone the forked repo in your local machine: `git clone https://github.com/<your_username>/neodlp.git`
 5. Go inside the cloned project directory: `cd neodlp`
 6. Create a new git feature branch (name it based on the changes you are about to make): `git checkout -b <new-branch-name>`
-7. Install Node.js dependencies: `npm install`
-8. Download required external binaries (for your platform): `npm run download`
-9. Run build / dev process (run the command based on your platform and architecture, run the build command once before running the dev command for the first time to avoid compile time errors)
+7. Download required external binaries (for your platform): `cargo xtask download`
+8. Run the app, or build its packages:
 ```shell
-# build commands for windows users
-npm run tauri:build:windows-x64     # for x64 devices
-npm run tauri:build:windows-arm64   # for ARM64 devices
-
-# development commands for windows users
-npm run tauri:dev:windows-x64       # for x64 devices
-npm run tauri:dev:windows-arm64     # for ARM64 devices
-
-# build commands for linux users
-npm run tauri:build:linux-x64       # for x64 devices
-npm run tauri:build:linux-arm64     # for ARM64 devices
-
-# development commands for linux users
-npm run tauri:dev:linux-x64         # for x64 devices
-npm run tauri:dev:linux-arm64       # for ARM64 devices
-
-# build commands for macOS users
-npm run tauri:build:macos-arm64     # for apple silicon macs
-npm run tauri:build:macos-x64       # for intel x86 macs
-
-# development commands for macOS users
-npm run tauri:dev:macos-arm64       # for apple silicon macs
-npm run tauri:dev:macos-x64         # for intel x86 macs
-```
-
-   The new app in `crates/app`, which will replace the Tauri one, only needs Rust (and on Linux the development files of `libxcb`, `libxkbcommon`, `libxkbcommon-x11` and `fontconfig`):
-```shell
-cargo xtask download                # download the programs shipped with the app
 cargo xtask dev                     # run the app
-cargo xtask bundle                  # build the packages for your system
+cargo xtask bundle                  # build the packages for your platform
 ```
-10. Do the required code changes (following the style guidelines). Add or update tests for what you change (see [Running Tests](#running-tests))
-11. Make sure everything passes before committing:
+9. Do the required code changes (following the style guidelines). Add or update tests for what you change (see [Running Tests](#running-tests))
+10. Make sure everything passes before committing:
 ```shell
-npm run test                        # run tests
-npm run format                      # format code
+cargo test --workspace              # run tests
+cargo fmt -p neodlp-app             # format the user interface's code
 ```
-12. Add and commit the changes: `git add .` then `git commit -m "prefix: your message here"`
-13. Push the commits: `git push origin <new-branch-name>`
-14. Visit GitHub and send the pull request. (following the PR guidelines)
-15. Wait for the maintainers to review your PR! You will most likely hear back from us within 24-48hrs. (You can view the status of your PR anytime at the [pull requests](https://github.com/neosubhamoy/neodlp/pulls) tab)
-16. You might be asked to do more changes if required. (try to resolve the requested changes ASAP, and always follow-up the maintainers). If everything goes well, your pull request will be merged by the maintainers.
+11. Add and commit the changes: `git add .` then `git commit -m "prefix: your message here"`
+12. Push the commits: `git push origin <new-branch-name>`
+13. Visit GitHub and send the pull request. (following the PR guidelines)
+14. Wait for the maintainers to review your PR! You will most likely hear back from us within 24-48hrs. (You can view the status of your PR anytime at the [pull requests](https://github.com/neosubhamoy/neodlp/pulls) tab)
+15. You might be asked to do more changes if required. (try to resolve the requested changes ASAP, and always follow-up the maintainers). If everything goes well, your pull request will be merged by the maintainers.
 
 ## Working on the Extension or Website
 
@@ -114,27 +85,19 @@ The app, extension and website share one version number, which is bumped for all
 
 ## Running Tests
 
-NeoDLP has two test suites. Both run without any external services, and they should pass (together with the build check above) before you send a PR.
+The tests run without any external services, and they should pass before you send a PR.
 
 ```shell
-# frontend (Vitest)
-npm run test:front                  # run once
-npm run test:front:watch            # re-run on changes
-
-# backend (Rust)
-npm run test:back
-
-# run all tests (frontend + backend)
-npm run test
+cargo test --workspace                              # the app
+cargo test --manifest-path xtask/Cargo.toml         # the build tool, if you change it
 ```
 
-- Tests live next to the code they cover: `*.test.ts` files in `src/`, and `#[cfg(test)] mod tests` blocks in `crates/*/src/` and `src-tauri/src/`.
-- The Rust tests compile the whole app, so the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) must be installed and the first run takes a few minutes.
+- Tests live next to the code they cover, in `#[cfg(test)] mod tests` blocks or a `tests.rs` file.
 - Prefer writing the test first, then the code that makes it pass. Bug fixes should come with a test that fails without the fix.
-- A few end-to-end tests run the real yt-dlp / PO-token server binaries. They are skipped by default; run them after changing how yt-dlp is called or how its output is handled (needs `npm run download` first, and the app built or run once so the binaries sit next to the executable):
+- A few end-to-end tests run the real yt-dlp / PO-token server. They are skipped by default; run them after changing how yt-dlp is called or how its output is handled (needs `cargo xtask download` first):
 
 ```shell
-npm run test:e2e
+cargo test -p neodlp-core --lib e2e -- --ignored --nocapture
 ```
 
 ## Style Guidelines

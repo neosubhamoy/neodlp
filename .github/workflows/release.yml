@@ -50,7 +50,6 @@ jobs:
       - name: 🛠️ Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: './ -> src-tauri/target'
           key: ${{ matrix.target }}
 
       - name: 🔎 Compare the versions
@@ -74,12 +73,12 @@ jobs:
         with:
           name: packages-${{ matrix.target }}
           path: |
-            src-tauri/target/package/*/bundle/*/*.deb
-            src-tauri/target/package/*/bundle/*/*.rpm
-            src-tauri/target/package/*/bundle/*/*.exe
-            src-tauri/target/package/*/bundle/*/*.msi
-            src-tauri/target/package/*/bundle/*/*.dmg
-            src-tauri/target/package/*/bundle/*/*.app.tar.gz
+            target/package/*/bundle/*/*.deb
+            target/package/*/bundle/*/*.rpm
+            target/package/*/bundle/*/*.exe
+            target/package/*/bundle/*/*.msi
+            target/package/*/bundle/*/*.dmg
+            target/package/*/bundle/*/*.app.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

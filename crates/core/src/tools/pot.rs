@@ -1,5 +1,4 @@
 //! The PO-token server (`neodlp-pot.js`, made from `pot-server/` and run by Deno): started on demand, supervised, stopped on request or quit.
-//! Replaces `src/hooks/use-pot-server.ts`.
 
 use super::{ToolEvents, ToolRunner};
 use crate::downloader::manager::LogLevel;

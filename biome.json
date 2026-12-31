@@ -6,15 +6,7 @@
 		"useIgnoreFile": true
 	},
 	"files": {
-		"includes": [
-			"src/**",
-			"src-tauri/**/*.json",
-			"!!src/routeTree.gen.ts",
-			"vite.config.ts",
-			"vitest.config.ts",
-			"*.json",
-			"*.jsonc"
-		]
+		"includes": ["*.json", "*.jsonc"]
 	},
 	"formatter": {
 		"enabled": true,

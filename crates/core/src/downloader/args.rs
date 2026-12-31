@@ -1,5 +1,5 @@
-//! Pure construction of yt-dlp command lines. The ordering and conditions mirror the argument
-//! building previously done in `src/hooks/use-downloader.ts`, so behaviour is unchanged.
+//! Pure construction of yt-dlp command lines. The ordering and conditions are those of
+//! earlier versions, whose downloads may still be resumed.
 
 use super::model::{DownloadConfig, FileType, ResumeState};
 use super::settings::DownloadSettings;

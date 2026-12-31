@@ -5,10 +5,7 @@ dist-ssr
 *.local
 .github/workflows/.secrets
 /target/
-src-tauri/binaries/*
-!src-tauri/binaries/.gitkeep
-src-tauri/resources/downloads/*
-!src-tauri/resources/downloads/.gitkeep
+/binaries/
 
 # Logs
 logs

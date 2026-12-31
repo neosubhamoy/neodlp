@@ -6,35 +6,27 @@ use crate::config::{self, Config};
 use crate::events::{CoreEvent, EventSender};
 use crate::websocket::{WsHost, WsServer, WsStatus};
 use futures_util::future::BoxFuture;
-use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, Mutex};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{header::ORIGIN, StatusCode};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::WebSocketStream;
-
-type Sink = Arc<Mutex<SplitSink<WebSocketStream<TcpStream>, Message>>>;
 
 #[derive(Default)]
 struct Link {
-    /// The newest connection, for messages the app sends on its own.
-    connection: Option<(u64, Sink)>,
-    /// The requests waiting for the UI's answer, oldest first.
-    waiting: BTreeMap<u64, oneshot::Sender<String>>,
+    /// The requests waiting for the UI's answer.
+    waiting: HashMap<u64, oneshot::Sender<String>>,
     last_request: u64,
 }
 
 struct Host {
     events: EventSender,
     link: Arc<Mutex<Link>>,
-    next_id: AtomicU64,
 }
 
 impl WsHost for Host {
@@ -47,8 +39,7 @@ impl WsHost for Host {
     }
 
     fn serve(&self, stream: TcpStream) -> BoxFuture<'static, ()> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        Box::pin(serve(stream, id, self.events.clone(), self.link.clone()))
+        Box::pin(serve(stream, self.events.clone(), self.link.clone()))
     }
 }
 
@@ -63,7 +54,7 @@ fn refuse_web_pages(request: &Request, response: Response) -> Result<Response, E
     Err(refusal)
 }
 
-async fn serve(stream: TcpStream, id: u64, events: EventSender, link: Arc<Mutex<Link>>) {
+async fn serve(stream: TcpStream, events: EventSender, link: Arc<Mutex<Link>>) {
     // Anything that isn't a WebSocket handshake (e.g. a port probe) is just dropped.
     let stream = match tokio_tungstenite::accept_hdr_async(stream, refuse_web_pages).await {
         Ok(stream) => stream,
@@ -72,9 +63,7 @@ async fn serve(stream: TcpStream, id: u64, events: EventSender, link: Arc<Mutex<
             return;
         }
     };
-    let (sink, mut messages) = stream.split();
-    let sink: Sink = Arc::new(Mutex::new(sink));
-    link.lock().await.connection = Some((id, sink.clone()));
+    let (mut sink, mut messages) = stream.split();
     log::info!("The browser extension connected");
 
     let mut early = None;
@@ -114,15 +103,10 @@ async fn serve(stream: TcpStream, id: u64, events: EventSender, link: Arc<Mutex<
             break;
         };
         let answer = answer.unwrap_or_else(|e| format!("Error receiving response: {e:?}"));
-        let _ = sink.lock().await.send(Message::text(answer)).await;
+        let _ = sink.send(Message::text(answer)).await;
     }
 
     log::info!("The browser extension disconnected");
-    let mut link = link.lock().await;
-    // A newer connection may have taken over in the meantime.
-    if link.connection.as_ref().is_some_and(|(current, _)| *current == id) {
-        link.connection = None;
-    }
 }
 
 struct Inner {
@@ -141,7 +125,7 @@ impl Extension {
     pub fn new(events: EventSender, supported: bool, config_path: PathBuf) -> Self {
         let config = config::load_from(&config_path);
         let link = Arc::new(Mutex::new(Link::default()));
-        let host = Host { events, link: link.clone(), next_id: AtomicU64::new(0) };
+        let host = Host { events, link: link.clone() };
         Self(Arc::new(Inner {
             server: WsServer::new(host, supported, config.port, config.enabled),
             link,
@@ -178,7 +162,7 @@ impl Extension {
 
     pub async fn stop(&self) -> Result<WsStatus, String> {
         let status = self.0.server.stop().await;
-        self.forget_connection().await;
+        self.forget_requests().await;
         if status.supported {
             self.save(&status).await?;
         }
@@ -188,7 +172,7 @@ impl Extension {
     /// Moves the server to `port` (restarting it there only if it should run) and saves the port.
     pub async fn set_port(&self, port: u16) -> Result<Config, String> {
         let status = self.0.server.set_port(port).await;
-        self.forget_connection().await;
+        self.forget_requests().await;
         let config = self.save(&status).await?;
         match status.error {
             Some(e) if !status.running => Err(e),
@@ -208,23 +192,8 @@ impl Extension {
         }
     }
 
-    /// Answers the newest request that is waiting, if any.
-    pub async fn respond(&self, answer: String) -> Result<(), String> {
-        match self.0.link.lock().await.waiting.pop_last() {
-            Some((_, waiting)) => waiting.send(answer).map_err(|e| format!("Failed to send response: {e:?}")),
-            None => Ok(()),
-        }
-    }
-
-    pub async fn send(&self, message: String) -> Result<(), String> {
-        let sink = self.0.link.lock().await.connection.as_ref().map(|(_, sink)| sink.clone());
-        let sink = sink.ok_or("No active WebSocket connection")?;
-        let sent = sink.lock().await.send(Message::text(message)).await;
-        sent.map_err(|e| format!("Failed to send message: {e}"))
-    }
-
-    async fn forget_connection(&self) {
-        *self.0.link.lock().await = Link::default();
+    async fn forget_requests(&self) {
+        self.0.link.lock().await.waiting.clear();
     }
 
     async fn save(&self, status: &WsStatus) -> Result<Config, String> {
@@ -253,6 +222,8 @@ mod tests {
         events: EventReceiver,
         dir: tempfile::TempDir,
         port: u16,
+        /// The newest request.
+        id: u64,
     }
 
     fn free_port() -> u16 {
@@ -265,7 +236,7 @@ mod tests {
         let path = dir.path().join("sub/msghost-config.json");
         config::save_to(&path, &Config { port, enabled }).unwrap();
         let (sender, events) = channel();
-        Fixture { extension: Extension::new(sender, supported, path), events, dir, port }
+        Fixture { extension: Extension::new(sender, supported, path), events, dir, port, id: 0 }
     }
 
     impl Fixture {
@@ -276,13 +247,19 @@ mod tests {
         async fn next_request(&mut self) -> serde_json::Value {
             timeout(Duration::from_secs(5), async {
                 loop {
-                    if let CoreEvent::ExtensionRequest { request: value, .. } = self.events.recv().await.unwrap() {
-                        return value;
+                    if let CoreEvent::ExtensionRequest { id, request } = self.events.recv().await.unwrap() {
+                        self.id = id;
+                        return request;
                     }
                 }
             })
             .await
             .expect("no request arrived")
+        }
+
+        /// Answers the newest request.
+        async fn answer(&self, answer: &str) {
+            self.extension.answer(self.id, answer.into()).await;
         }
     }
 
@@ -304,7 +281,7 @@ mod tests {
         client.send(Message::text(r#"{"command":"download","url":"https://x/日本"}"#)).await.unwrap();
 
         assert_eq!(f.next_request().await, json!({"command": "download", "url": "https://x/日本"}));
-        f.extension.respond("done".into()).await.unwrap();
+        f.answer("done").await;
         assert_eq!(read(&mut client).await, "done");
     }
 
@@ -316,7 +293,7 @@ mod tests {
         for n in 0..3 {
             client.send(Message::text(json!({ "n": n }).to_string())).await.unwrap();
             assert_eq!(f.next_request().await, json!({ "n": n }));
-            f.extension.respond(format!("answer {n}")).await.unwrap();
+            f.answer(&format!("answer {n}")).await;
             assert_eq!(read(&mut client).await, format!("answer {n}"));
         }
     }
@@ -338,7 +315,7 @@ mod tests {
         let mut old = connect(f.port).await;
         old.send(Message::text("{}")).await.unwrap();
         f.next_request().await;
-        f.extension.respond("old".into()).await.unwrap();
+        f.answer("old").await;
         read(&mut old).await;
 
         let mut new = connect(f.port).await;
@@ -348,10 +325,8 @@ mod tests {
         while old.next().await.is_some() {}
         tokio::time::sleep(Duration::from_millis(50)).await;
 
-        f.extension.respond("new".into()).await.unwrap();
+        f.answer("new").await;
         assert_eq!(read(&mut new).await, "new");
-        f.extension.send("pushed".into()).await.unwrap();
-        assert_eq!(read(&mut new).await, "pushed");
     }
 
     /// The native-messaging host opens a connection per request, and the UI may never answer.
@@ -366,7 +341,7 @@ mod tests {
             assert_eq!(f.next_request().await, json!({ "n": n }));
             open.push(client);
         }
-        f.extension.respond("last".into()).await.unwrap();
+        f.answer("last").await;
         assert_eq!(read(&mut open[2]).await, "last");
     }
 
@@ -410,12 +385,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sending_needs_a_connection() {
-        let f = fixture(true, true);
+    async fn an_answer_nobody_waits_for_does_no_harm() {
+        let mut f = fixture(true, true);
         f.extension.apply().await;
-        assert_eq!(f.extension.send("hi".into()).await, Err("No active WebSocket connection".into()));
-        // An answer nobody waits for is not an error.
-        f.extension.respond("late".into()).await.unwrap();
+        f.answer("too early").await;
+        let mut client = connect(f.port).await;
+        client.send(Message::text("{}")).await.unwrap();
+        f.next_request().await;
+        f.answer("first").await;
+        f.answer("late").await;
+        assert_eq!(read(&mut client).await, "first");
     }
 
     #[tokio::test]
@@ -452,10 +431,8 @@ mod tests {
             }
         }
 
-        f.extension.respond("answer".into()).await.unwrap();
+        f.answer("answer").await;
         assert_eq!(read(&mut client).await, "answer");
-        f.extension.send("pushed".into()).await.unwrap();
-        assert_eq!(read(&mut client).await, "pushed");
     }
 
     #[tokio::test]
@@ -467,7 +444,6 @@ mod tests {
         assert!(!status.running);
         assert!(!f.saved().enabled);
         assert!(!matches!(timeout(Duration::from_secs(5), client.next()).await.unwrap(), Some(Ok(_))));
-        assert!(f.extension.send("hi".into()).await.is_err());
 
         assert!(f.extension.start().await.unwrap().running);
         assert!(f.saved().enabled);

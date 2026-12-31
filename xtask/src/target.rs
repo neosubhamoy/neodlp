@@ -90,18 +90,18 @@ pub fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask is in the repository")
 }
 
-/// Icons, installer parts and the files next to the app. They move with the end of the Tauri app.
+/// Icons, installer parts and the files next to the app.
 pub fn assets() -> PathBuf {
-    root().join("src-tauri")
+    root().join("packaging")
 }
 
 /// Downloaded programs, named `<program>-<triple>`.
 pub fn binaries() -> PathBuf {
-    assets().join("binaries")
+    root().join("binaries")
 }
 
 pub fn build_output() -> PathBuf {
-    root().join("src-tauri/target")
+    root().join("target")
 }
 
 #[cfg(test)]

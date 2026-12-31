@@ -109,7 +109,7 @@ impl Launcher {
 pub(crate) mod testing {
     use super::*;
 
-    /// The binary `npm run download` fetched for this platform.
+    /// The binary `cargo xtask download` fetched for this platform.
     pub fn bundled(name: &str) -> PathBuf {
         let triple = match std::env::consts::OS {
             "windows" => "pc-windows-msvc.exe",
@@ -117,7 +117,7 @@ pub(crate) mod testing {
             _ => "unknown-linux-gnu",
         };
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../src-tauri/binaries")
+            .join("../../binaries")
             .join(format!("{name}-{}-{triple}", std::env::consts::ARCH))
     }
 }

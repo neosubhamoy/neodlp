@@ -978,7 +978,7 @@ mod tests {
     fn previews() -> Previews {
         static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/target/test-previews");
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-previews");
         let cache = target.join(format!("{}-{count}", std::process::id()));
         Previews::new(mpv_libraries(Path::new("/nowhere")), cache)
     }
@@ -989,14 +989,14 @@ mod tests {
         previews.start(url, vec![("ao", "null".into())], vec![]).unwrap()
     }
 
-    /// Needs `npm run download` for FFmpeg. The file is there as long as its folder.
+    /// Needs `cargo xtask download` for FFmpeg. The file is there as long as its folder.
     fn video_file(picture: &str) -> (tempfile::TempDir, String) {
         let folder = tempfile::tempdir().unwrap();
         let video = folder.path().join("video.mp4").to_string_lossy().into_owned();
-        let binaries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/binaries");
+        let binaries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../binaries");
         let ffmpeg = std::fs::read_dir(binaries).unwrap().flatten().map(|entry| entry.path());
         let ffmpeg = ffmpeg.into_iter().find(|path| path.file_name().unwrap().to_string_lossy().starts_with("ffmpeg-"));
-        let made = std::process::Command::new(ffmpeg.expect("FFmpeg is missing: npm run download"))
+        let made = std::process::Command::new(ffmpeg.expect("FFmpeg is missing: cargo xtask download"))
             .args(["-v", "error", "-f", "lavfi", "-i", picture])
             .args(["-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-pix_fmt", "yuv420p", "-colorspace", "bt709"])
             .arg(&video)
@@ -1293,7 +1293,7 @@ mod tests {
     #[ignore]
     async fn e2e_a_playlist_plays_through_a_socks_proxy() {
         let (folder, video) = video_file("testsrc=size=320x240:rate=30:duration=6");
-        let binaries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/binaries");
+        let binaries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../binaries");
         let mut programs = std::fs::read_dir(binaries).unwrap().flatten().map(|entry| entry.path());
         let ffmpeg = programs.find(|path| path.file_name().unwrap().to_string_lossy().starts_with("ffmpeg-")).unwrap();
         let split = ["-c", "copy", "-hls_time", "2", "-hls_list_size", "0", "list.m3u8"];

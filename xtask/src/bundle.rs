@@ -1,5 +1,5 @@
-//! Builds the app and makes its packages. Names, contents and identifiers match those of the Tauri
-//! app, so that installing one of them upgrades it.
+//! Builds the app and makes its packages. Names, contents and identifiers match those that 0.4.5
+//! had, so that installing one of them upgrades it.
 
 use crate::download::libraries;
 use crate::target::{Arch, Os, Target, assets, binaries, build_output, root};
@@ -39,8 +39,8 @@ pub fn app_version() -> Result<String, String> {
 }
 
 /// Files that go with the app, by their place in the resource folder. A folder ends with a slash.
-fn resources(target: Target, staged: &Path) -> Vec<(PathBuf, &'static str)> {
-    let files = assets().join("resources");
+pub fn resources(target: Target, staged: &Path) -> Vec<(PathBuf, &'static str)> {
+    let files = assets();
     let manifests = files.join("msghost-manifest");
     let mut all = vec![
         (files.join("plugins/yt-dlp-plugins/"), "yt-dlp-plugins/"),
@@ -65,14 +65,14 @@ fn resources(target: Target, staged: &Path) -> Vec<(PathBuf, &'static str)> {
     }
     if target.os != Os::Linux {
         // They come with mpv's library.
-        all.push((root().join("packaging/licenses/"), "licenses/"));
+        all.push((files.join("licenses/"), "licenses/"));
     }
     all
 }
 
 /// Files of the Linux packages outside of the app's own folder.
 fn linux_files(staged: &Path) -> HashMap<PathBuf, PathBuf> {
-    let files = assets().join("resources");
+    let files = assets();
     let chrome = files.join("msghost-manifest/linux/chrome.json");
     let manifest = |dir: &str| PathBuf::from(format!("{dir}/native-messaging-hosts/{APP_ID}.json"));
     HashMap::from([

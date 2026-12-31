@@ -49,11 +49,6 @@ fn connect_options(config_dir: &Path) -> SqliteConnectOptions {
         .busy_timeout(Duration::from_secs(5))
 }
 
-/// Opens the database without touching it yet, for a front end that migrates it itself.
-pub fn lazy_database(config_dir: &Path) -> SqlitePool {
-    pool_options().connect_lazy_with(connect_options(config_dir))
-}
-
 /// Opens the database, creating and migrating it as needed.
 pub async fn open_database(config_dir: &Path) -> Result<SqlitePool, String> {
     std::fs::create_dir_all(config_dir)
@@ -393,7 +388,7 @@ mod tests {
         assert_eq!(core.preview(media, false).await.err(), Some(PreviewError::Other("The app is closing".into())));
     }
 
-    /// Needs the network, `npm run download` and mpv's library.
+    /// Needs the network, `cargo xtask download` and mpv's library.
     #[cfg(unix)]
     #[tokio::test]
     #[ignore]

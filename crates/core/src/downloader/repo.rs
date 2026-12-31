@@ -1,7 +1,7 @@
-//! SQLite access for downloads, ported from `src/services/database.ts`.
+//! SQLite access for downloads.
 //!
-//! The schema is owned by `migrations.rs` and applied by `tauri-plugin-sql` at startup, so this module
-//! only reads and writes. Row/field names match the existing TS `DownloadState` type exactly.
+//! The schema is owned by `migrations.rs` and applied at startup, so this module only reads and
+//! writes.
 
 use super::settings::DownloadSettings;
 use crate::stored::Table;
@@ -788,7 +788,7 @@ pub(crate) mod testing {
         pool
     }
 
-    /// Stores a setting the way the frontend does: `{"value": <v>}`.
+    /// Stores a setting the way the app does: `{"value": <v>}`.
     pub async fn set_setting(repo: &Repo, key: &str, value: serde_json::Value) {
         sqlx::query(
             "INSERT INTO settings (key, value) VALUES (?1, json_object('value', json(?2)))

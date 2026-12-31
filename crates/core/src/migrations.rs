@@ -10,8 +10,8 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-/// Brings `pool`'s database up to the current schema. Existing databases were migrated by
-/// `tauri-plugin-sql`, so this records migrations exactly as it did (same table, checksums and
+/// Brings `pool`'s database up to the current schema. Those of 0.4.6 and older were
+/// migrated by `tauri-plugin-sql`, so this records migrations exactly as it did (same table, checksums and
 /// type).
 pub async fn migrate(pool: &SqlitePool) -> Result<(), MigrateError> {
     let migrations = get_migrations()

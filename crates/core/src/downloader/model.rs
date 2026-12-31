@@ -1,5 +1,5 @@
-//! Plain data types shared by the downloader modules. Field names match the existing TS types
-//! (`src/types/settings.ts`, `src/types/download.ts`) so they cross the IPC boundary unchanged.
+//! Plain data types shared by the downloader modules. Field names are those that
+//! the database has.
 
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +25,7 @@ impl FileType {
         }
     }
 
-    /// Mirrors `determineFileType` in `src/lib/utils.ts`.
+    /// What a stream with these codecs is. yt-dlp has several words for a missing one.
     pub fn from_codecs(vcodec: Option<&str>, acodec: Option<&str>) -> Self {
         fn present(codec: Option<&str>) -> bool {
             let codec = codec.unwrap_or("").to_lowercase();

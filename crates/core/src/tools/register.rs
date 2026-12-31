@@ -1,6 +1,5 @@
 //! First-run registration: copying the browser-extension manifests, autostart entry and yt-dlp
-//! plugins into the places the OS and browsers look. Replaces `src/hooks/use-macos-registerer.ts`
-//! and `src/hooks/use-linux-registerer.ts`.
+//! plugins into the places the OS and browsers look.
 
 use std::path::{Path, PathBuf};
 
@@ -101,7 +100,7 @@ mod tests {
         pair(&rel, &format!("{prefix}{rel}"))
     }
 
-    // ---------- file lists (mirror the old TypeScript lists exactly) ----------
+    // ---------- file lists (those of earlier versions, whose files they replace) ----------
 
     #[test]
     fn macos_installs_the_autostart_entry_manifests_and_plugins() {

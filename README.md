@@ -80,7 +80,7 @@ Read the full documentation at [neodlp.neosubhamoy.com/docs](https://neodlp.neos
 
 - **Windows:** [Microsoft Visual C++ Redistributable 2015+](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) `winget install Microsoft.VCRedist.2015+.x64` (Will be auto-installed if you install NeoDLP via winget)
 - **MacOS:** XCode Command Line Tools `xcode-select --install` (Mostly, comes pre-installed on modern macos, still if you encounter any issue then try installing it manually)
-- **Linux:** Most linux packages comes with pre-defined system dependencies which will be auto installed by your package manager (if you are on `fedora` make sure to [enable rpmfusion free+nonfree repos](https://docs.fedoraproject.org/en-US/quick-docs/rpmfusion-setup/#_enabling_the_rpm_fusion_repositories_using_command_line_utilities) before installing the rpm package. also, if you prefer to install dependencies manually [follow this](https://v2.tauri.app/start/prerequisites/#linux))
+- **Linux:** Most linux packages comes with pre-defined system dependencies which will be auto installed by your package manager (if you are on `fedora` make sure to [enable rpmfusion free+nonfree repos](https://docs.fedoraproject.org/en-US/quick-docs/rpmfusion-setup/#_enabling_the_rpm_fusion_repositories_using_command_line_utilities) before installing the rpm package. the video preview also needs `libmpv`, which is a recommended package)
 
 ## Download and Installation
 
@@ -144,47 +144,32 @@ Though NeoDLP is supported on most platforms but not all packages are tested on 
 
 ## Technologies Used
 
-[![Tauri](https://img.shields.io/badge/tauri-%2324C8DB.svg?style=for-the-badge&logo=tauri&logoColor=%23FFFFFF)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/rust-%23000000.svg?style=for-the-badge&logo=rust&logoColor=white)](https://rust-lang.org)
-[![React](https://img.shields.io/badge/react-%2320232a.svg?style=for-the-badge&logo=react&logoColor=%2361DAFB)](https://react.dev)
-[![TypeScript](https://img.shields.io/badge/typescript-%23007ACC.svg?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![GPUI](https://img.shields.io/badge/gpui-084CCF?style=for-the-badge&logo=zedindustries&logoColor=white)](https://gpui.rs)
 [![ShadCnUi](https://img.shields.io/badge/shadcn%2Fui-000000?style=for-the-badge&logo=shadcnui&logoColor=white)](https://ui.shadcn.com)
 
 ## Building from Source
 
 Want to build/compile NeoDLP from the source code? Follow these simple steps to create a production build:
 
-* Make sure to install [Rust](https://www.rust-lang.org/tools/install), [Node.js](https://nodejs.org/en), and [Git](https://git-scm.com/downloads) before proceeding.
-* Install [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS / platform
+* Make sure to install [Rust](https://www.rust-lang.org/tools/install) and [Git](https://git-scm.com/downloads) before proceeding.
+* On Linux, also install the development files of `libxcb`, `libxkbcommon`, `libxkbcommon-x11` and `fontconfig`:
+```shell
+sudo apt install libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev    # Debian / Ubuntu
+```
 1. Clone this repo in your local machine: `git clone https://github.com/neosubhamoy/neodlp.git`
 2. Go inside the cloned project directory: `cd neodlp`
-3. Install Node.js dependencies: `npm install`
-4. Download required external binaries (for your platform): `npm run download`
-5. Run build process (run the command based on your platform and architecture)
-```shell
-# commands for windows users
-npm run tauri:build:windows-x64     # for x64 devices
-npm run tauri:build:windows-arm64   # for ARM64 devices
-
-# commands for linux users
-npm run tauri:build:linux-x64       # for x64 devices
-npm run tauri:build:linux-arm64     # for ARM64 devices
-
-# commands for macOS users
-npm run tauri:build:macos-arm64     # for apple silicon macs
-npm run tauri:build:macos-x64       # for intel x86 macs
-```
-6. Give it the time to compile (~10-15min). After completion, You can find the compiled packages under: `src-tauri/target/release/bundle` directory.
+3. Download required external binaries (for your platform): `cargo xtask download`
+4. Build the packages for your platform: `cargo xtask bundle`
+5. Give it the time to compile (~10-15min). After completion, You can find the compiled packages under: `target/package/<platform>/bundle` directory.
 
 ## Running Tests
 
 ```shell
-npm run test                        # run all tests (frontend + backend)
-npm run test:front                  # frontend only (Vitest)
-npm run test:back                   # backend only (Rust)
+cargo test --workspace
 ```
 
-The Rust tests compile the whole app, so the [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/) are required. See the [contributing guidelines](https://github.com/neosubhamoy/neodlp?tab=contributing-ov-file) for more about writing and running tests.
+See the [contributing guidelines](https://github.com/neosubhamoy/neodlp?tab=contributing-ov-file) for more about writing and running tests.
 
 Also, want to contribute to this project? Read the [contributing guidelines](https://github.com/neosubhamoy/neodlp?tab=contributing-ov-file).
 

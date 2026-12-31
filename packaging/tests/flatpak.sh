@@ -17,7 +17,7 @@ import re, sys
 repo, out = sys.argv[1:]
 manifest = open(f"{repo}/flatpak/com.neosubhamoy.neodlp.yml").read()
 source = re.compile(r"      - type: git\n        url: \S+neosubhamoy/neodlp\.git\n        tag: .*\n        commit: .*\n")
-skip = "".join(f"          - {name}\n" for name in (".git", "node_modules", "extension", "website", "src-tauri/target", "src-tauri/binaries"))
+skip = "".join(f"          - {name}\n" for name in (".git", "node_modules", "extension", "website", "target", "binaries"))
 manifest, count = source.subn(lambda _: f"      - type: dir\n        path: {repo}\n        skip:\n{skip}", manifest)
 assert count == 1, "the app's own source was not found"
 open(out, "w").write(manifest)

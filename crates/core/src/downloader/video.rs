@@ -1,5 +1,5 @@
-//! Typed access to yt-dlp's `--dump-single-json` output, plus the id/extension rules that used to
-//! live in `startDownload` (`src/hooks/use-downloader.ts`).
+//! Typed access to yt-dlp's `--dump-single-json` output, plus the rules for ids and
+//! extensions.
 
 use super::model::{DownloadConfig, FileType, ResumeState};
 use super::repo::{DownloadRecord, DownloadState};

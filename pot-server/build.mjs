@@ -95,7 +95,7 @@ const licenses = [...packages].sort().map((path) => {
 // For the test.
 mkdirSync(here("dist"), { recursive: true });
 writeFileSync(here("dist/worker.js"), worker);
-const out = here("../src-tauri/resources/pot/");
+const out = here("../packaging/pot/");
 writeFileSync(`${out}neodlp-pot.js`, server);
 writeFileSync(
 	`${out}licenses.txt`,
